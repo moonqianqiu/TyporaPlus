@@ -92,6 +92,6 @@ Typora.exe --user-data-dir=D:\tmp\fresh-profile
    `[WindowsLicenseLocalStore] SLicense : RHJlYW1OeWE=#0#1/1/2059`（而非空值）、`renew`、`[L] pass`。
 4. **静默期**：启动后静置 **12 分钟**（覆盖约 530 秒的 `2nd` 窗口），日志不应新增 `onUnfillLicense` / `2nd`，也不弹「试用 0 天」。
 5. **重启**：再启动一次，重复第 3 步。
-6. **回滚**：点「回滚还原」→ `app.asar` 恢复（默认模式从 `app\app.asar.orig` 移回，保留备份模式从 `app.asar.bak` 移回）、`app/` 消失、默认模式保险丝恢复为 `'1'`、注册表项被清、Typora 回官方原版。
+6. **回滚**：点「回滚还原」→ `app.asar` 恢复（默认模式从 `app\app.asar.orig` 移回，保留备份模式从 `app.asar.bak` 移回）、`app/` 消失、默认模式保险丝恢复为 `'1'`、注册表授权值 `SLicense` / `IDate` 被清（`MFp` 指纹缓存保留）、Typora 回官方原版。
 
 > 1.14.18 的实机记录只覆盖单次启动 `[L] pass`（见 [CHANGELOG.md](CHANGELOG.md) `1.0.8` 节）；上述完整清单在 1.14.18 上的复核情况未单独记录。

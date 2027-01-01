@@ -117,7 +117,7 @@ python tools/make_icon.py <源图> assets/typoratool.ico    # 重新生成图标
 - `src/rsrc.syso`：图标 + 清单的资源对象，Go 构建时自动链入（同目录有 .go 就会被识别）
 - 测试文件（`*_test.go`）按约定被 `.gitignore` 忽略、不进仓库；本地测试覆盖 asar 往返/真实归档解包、
   保险丝翻转、机器码解码与自动生成、路径容错、注入点定位、代码生成、假安装端到端（激活→校验→回滚→校验）等
-- 环境变量 `TYPORATOOL_TEST=1`：跳过真实注册表、`%APPDATA%\Typora` 的写入与清理，并跳过自动启动 Typora（自测用）
+- 环境变量 `TYPORATOOL_TEST=1`：仅跳过 typoratool 自身的真实注册表写入与 `%APPDATA%\Typora` 清理，并跳过自动启动 Typora（自测用；注入后的 Typora/hook 运行期仍会读写 `HKCU\Software\Typora`）
 - 不设 `TYPORATOOL_DEBUG`：工具不写 `%TEMP%\typoratool-debug.log` 等调试日志
 - 注入模板 `src/patcher/hook.go` 是补丁行为本体，改动后必须实机验证 `[L] pass`（见 [docs/TECHNICAL.md](../docs/TECHNICAL.md) §1.3 与 [docs/TROUBLESHOOTING.md](../docs/TROUBLESHOOTING.md)）
 - 新版本兼容性核查工具用法见 [docs/RELEASE-CHECK.md](../docs/RELEASE-CHECK.md)
