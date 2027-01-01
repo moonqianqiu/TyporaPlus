@@ -16,10 +16,10 @@ jobs:
         shell: pwsh
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
           go-version: stable
           cache: false
@@ -36,7 +36,7 @@ jobs:
           Write-Host "Built $exe"
 
       - name: Upload artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: typoratool-${{ github.ref_name }}
           path: dist/typoratool-${{ github.ref_name }}.exe
