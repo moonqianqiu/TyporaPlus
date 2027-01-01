@@ -27,7 +27,6 @@ import (
 	"syscall"
 	"time"
 
-	"typoratool/src/console"
 	"typoratool/src/patcher"
 	"typoratool/src/system"
 	"typoratool/src/ui"
@@ -49,11 +48,21 @@ const (
 
 // 工作线程 → UI 线程的自定义消息
 const (
-	msgProgress = 0x0400 + 1
-	msgDone     = 0x0400 + 2
-	msgFailed   = 0x0400 + 3
-	msgState    = 0x0400 + 4
+	msgProgress   = 0x0400 + 1
+	msgDone       = 0x0400 + 2
+	msgFailed     = 0x0400 + 3
+	msgState      = 0x0400 + 4
+	msgStatusDone = 0x0400 + 5
 )
+
+const (
+	wmCommand = 0x0111
+	wmDestroy = 0x0002
+)
+
+var actionControlIDs = []uintptr{
+	idcActivate, idcRollback, idcStatus, idcPathCombo, idcTutorial, idcBrowse,
+}
 
 var (
 	guiApp  *ui.App
@@ -67,13 +76,18 @@ var (
 // ⚠️ 必须 runtime.LockOSThread：窗口属于创建它的那个 OS 线程，
 // 消息循环也必须在同一线程上跑；Go 调度器一旦把 goroutine 换到别的线程，
 // GetMessage 就再也收不到这个消息队列的消息 → 窗口白屏 +「未响应」。
-func RunGUI() {
+func RunGUI() error {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
-	guiOnce.Do(setupGUI)
+	var setupErr error
+	guiOnce.Do(func() { setupErr = setupGUI() })
+	if setupErr != nil {
+		return setupErr
+	}
 	if guiApp != nil {
 		guiApp.Run()
 	}
+	return nil
 }
 
 // dbg 排错日志：只有设了 TYPORATOOL_DEBUG=1 才写 %TEMP%\typoratool-debug.log。
@@ -90,13 +104,12 @@ func dbg(step string) {
 	fmt.Fprintf(f, "%s %s\n", time.Now().Format("15:04:05.000"), step)
 }
 
-func setupGUI() {
+func setupGUI() error {
 	dbg("setupGUI: begin")
 	app, err := ui.NewApp("TyporaToolMainWnd", "Typora 激活工具  ·  Go 版", 640, 600, guiHandler)
 	if err != nil {
 		dbg("setupGUI: NewApp failed " + err.Error())
-		console.Fail("创建窗口失败: " + err.Error())
-		os.Exit(1)
+		return err
 	}
 	guiApp = app
 	dbg("setupGUI: window created")
@@ -159,12 +172,13 @@ func setupGUI() {
 	app.AppendText(idcLog, "点「一键激活」即可，机器码与邮箱自动处理。")
 	app.AppendText(idcLog, "")
 	dbg("setupGUI: done")
+	return nil
 }
 
 // guiHandler 主窗口消息路由；返回 true 表示已处理。
 func guiHandler(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) bool {
 	switch msg {
-	case 0x0111: // WM_COMMAND
+	case wmCommand:
 		id := wParam & 0xFFFF
 		notif := wParam >> 16
 		if notif != 0 { // 只响应按钮点击（BN_CLICKED=0）
@@ -204,22 +218,26 @@ func guiHandler(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) bool {
 		guiApp.AppendText(idcLog, ui.TakeString(wParam))
 		return true
 	case msgDone:
-		guiApp.AppendText(idcLog, ui.TakeString(wParam))
-		guiApp.SetButtonsEnabled([]uintptr{idcActivate, idcRollback, idcStatus, idcPathCombo, idcTutorial, idcBrowse}, true)
-		refreshStateLabel()
-		ui.Beep(0)
+		finishAction(ui.TakeString(wParam), 0)
 		return true
 	case msgFailed:
-		guiApp.AppendText(idcLog, "✗ "+ui.TakeString(wParam))
-		guiApp.SetButtonsEnabled([]uintptr{idcActivate, idcRollback, idcStatus, idcPathCombo, idcTutorial, idcBrowse}, true)
-		refreshStateLabel()
-		ui.Beep(0xFFFFFFFF)
+		finishAction("✗ "+ui.TakeString(wParam), 0xFFFFFFFF)
 		return true
-	case 0x0002: // WM_DESTROY
+	case msgStatusDone:
+		setBusy(false)
+		return true
+	case wmDestroy:
 		ui.PostQuit()
 		return true
 	}
 	return false
+}
+
+func finishAction(logLine string, beep uint32) {
+	guiApp.AppendText(idcLog, logLine)
+	guiApp.SetButtonsEnabled(actionControlIDs, true)
+	refreshStateLabel()
+	ui.Beep(beep)
 }
 
 // postMessage 异步投递（PostMessage + 消息表）：立即返回，不阻塞工作线程，
@@ -238,7 +256,7 @@ func postFailed(s string)   { postMessage(msgFailed, s) }
 // ---------------------------------------------------------------- 动作
 
 func setBusy(busy bool) {
-	guiApp.SetButtonsEnabled([]uintptr{idcActivate, idcRollback, idcStatus, idcPathCombo, idcTutorial, idcBrowse}, !busy)
+	guiApp.SetButtonsEnabled(actionControlIDs, !busy)
 }
 
 // startAction 启动激活/回滚工作线程（两枚按钮逻辑完全相同，只有方向不同）。
@@ -246,7 +264,6 @@ func startAction(activate bool) {
 	if !actionMutex.TryLock() {
 		return
 	}
-	defer actionMutex.Unlock()
 	setBusy(true)
 	if activate {
 		guiApp.AppendText(idcLog, "── 开始激活 ──")
@@ -254,6 +271,7 @@ func startAction(activate bool) {
 		guiApp.AppendText(idcLog, "── 开始回滚 ──")
 	}
 	go func() {
+		defer actionMutex.Unlock()
 		defer func() {
 			if r := recover(); r != nil {
 				postFailed(fmt.Sprintf("内部错误: %v", r))
@@ -264,7 +282,20 @@ func startAction(activate bool) {
 }
 
 func onStatusClicked() {
+	if !actionMutex.TryLock() {
+		return
+	}
+	setBusy(true)
 	go func() {
+		defer func() {
+			actionMutex.Unlock()
+			if r := recover(); r != nil {
+				postProgress(fmt.Sprintf("内部错误: %v", r))
+			}
+			if guiApp != nil {
+				ui.PostMessage(guiApp.Hwnd, msgStatusDone, 0, 0)
+			}
+		}()
 		p, err := currentPaths()
 		if err != nil {
 			postProgress(err.Error())
@@ -401,7 +432,14 @@ func showTutorial() {
 	go func() {
 		runtime.LockOSThread()
 		defer runtime.UnlockOSThread()
-		app, err := ui.NewApp("TyporaToolTutorialWnd", "使用教程 — 机器码怎么找 · 邮箱怎么写", 760, 660, nil)
+		app, err := ui.NewApp("TyporaToolTutorialWnd", "使用教程 — 机器码怎么找 · 邮箱怎么写", 760, 660,
+			func(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) bool {
+				if msg == wmDestroy {
+					ui.PostQuit()
+					return true
+				}
+				return false
+			})
 		if err != nil {
 			return
 		}

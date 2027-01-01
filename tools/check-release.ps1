@@ -156,8 +156,16 @@ if ($ReportPath) {
     $fullReport = [IO.Path]::GetFullPath($fullReport)
     $parent = Split-Path -Parent $fullReport
     if ($parent -and -not (Test-Path -LiteralPath $parent)) { New-Item -ItemType Directory -Force -Path $parent | Out-Null }
-    Copy-Item -LiteralPath $reportFile -Destination $fullReport -Force
-    $savedReport = $fullReport
+    if (Test-Path -LiteralPath $reportFile) {
+        try {
+            Copy-Item -LiteralPath $reportFile -Destination $fullReport -Force -ErrorAction Stop
+            $savedReport = $fullReport
+        } catch {
+            Write-Warning "检查报告另存失败（不影响检查退出码）: $($_.Exception.Message)"
+        }
+    } else {
+        Write-Warning "未生成检查报告，跳过另存: $fullReport"
+    }
 }
 
 if (Test-Path -LiteralPath $reportFile) {

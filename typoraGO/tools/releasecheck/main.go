@@ -13,6 +13,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -86,20 +87,23 @@ type report struct {
 	installerSig string
 }
 
+func (r *report) record(name, status, detail string) {
+	r.rows = append(r.rows, checkRow{name, status, detail})
+	fmt.Printf("[%s] %s %s\n", status, name, detail)
+}
+
 func (r *report) add(name string, ok bool, detail string) {
 	st := "PASS"
 	if !ok {
 		st = "FAIL"
 		r.fails++
 	}
-	r.rows = append(r.rows, checkRow{name, st, detail})
-	fmt.Printf("[%s] %s %s\n", st, name, detail)
+	r.record(name, st, detail)
 }
 
 func (r *report) warn(name, detail string) {
 	r.warns++
-	r.rows = append(r.rows, checkRow{name, "WARN", detail})
-	fmt.Printf("[WARN] %s %s\n", name, detail)
+	r.record(name, "WARN", detail)
 }
 
 func sha256File(path string) (string, error) {
@@ -174,7 +178,7 @@ func fileContainsStream(path string, needle []byte) (bool, error) {
 	for {
 		n, err := f.ReadAt(buf, pos)
 		if n > 0 {
-			if strings.Contains(string(buf[:n]), string(needle)) {
+			if bytes.Contains(buf[:n], needle) {
 				return true, nil
 			}
 		}
@@ -324,6 +328,7 @@ func main() {
 		added         []string
 		removed       []string
 		loaded        bool
+		baseSet       map[string]bool
 	}
 	var diff diffInfo
 	if *baselinePath != "" {
@@ -334,6 +339,7 @@ func main() {
 					old[line] = true
 				}
 			}
+			diff.baseSet = old
 			diff.baselineCount = len(old)
 			diff.loaded = true
 			for s := range strSet {
@@ -355,16 +361,6 @@ func main() {
 	}
 
 	// 基线锚点计数（用于提示数量变化）
-	baseStrSet := map[string]bool{}
-	if diff.loaded {
-		if b, err := os.ReadFile(*baselinePath); err == nil {
-			for _, line := range strings.Split(strings.ReplaceAll(string(b), "\r\n", "\n"), "\n") {
-				if line != "" {
-					baseStrSet[line] = true
-				}
-			}
-		}
-	}
 	countAnchor := func(set map[string]bool, key string) int {
 		c := 0
 		for s := range set {
@@ -379,7 +375,7 @@ func main() {
 		cOld := 0
 		hasOld := diff.loaded
 		if hasOld {
-			cOld = countAnchor(baseStrSet, a.Key)
+			cOld = countAnchor(diff.baseSet, a.Key)
 		}
 		detail := fmt.Sprintf("新版 %d 条", cNew)
 		if hasOld {

@@ -43,10 +43,7 @@ func BuildHookCode(ent Entity, enableHookDebug bool) string {
 	if enableHookDebug {
 		debug = "true"
 	}
-	code := hookTemplate
-	code = strings.ReplaceAll(code, "__ENTITY__", entity)
-	code = strings.ReplaceAll(code, "__DEBUG__", debug)
-	return code
+	return strings.NewReplacer("__ENTITY__", entity, "__DEBUG__", debug).Replace(hookTemplate)
 }
 
 // InjectedMarker 是注入代码的起始标记（status 检测与重复注入防护都用它）。

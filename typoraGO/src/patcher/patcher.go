@@ -162,13 +162,12 @@ func (p Paths) State() State {
 	_, asarErr := os.Stat(p.Asar)
 	asarOK := asarErr == nil
 	appOK := IsDir(p.AppDir)
-	appBakOK := IsDir(p.AppBakDir)
 	switch {
 	case asarOK && !appOK:
 		return StateClean
 	case !asarOK && appOK:
 		return StatePatched
-	case asarOK && appOK && appBakOK:
+	case asarOK && appOK:
 		// 上次打到一半（归档还在、目录已建）
 		return StateBroken
 	default:
@@ -232,6 +231,16 @@ func AutoEmail() string {
 	return "user@local.device"
 }
 
+func packageVersion(b []byte) string {
+	var pkg struct {
+		Version string `json:"version"`
+	}
+	if json.Unmarshal(b, &pkg) != nil {
+		return ""
+	}
+	return pkg.Version
+}
+
 // ReadTyporaVersion 读 Typora 版本号：优先解包目录，其次直接从 asar 里取 package.json。
 func ReadTyporaVersion(p Paths) string {
 	for _, f := range []string{
@@ -240,26 +249,35 @@ func ReadTyporaVersion(p Paths) string {
 		filepath.Join(p.Resources, "package.json"),
 	} {
 		if b, err := os.ReadFile(f); err == nil {
-			var pkg struct {
-				Version string `json:"version"`
-			}
-			if json.Unmarshal(b, &pkg) == nil && pkg.Version != "" {
-				return pkg.Version
+			if v := packageVersion(b); v != "" {
+				return v
 			}
 		}
 	}
 	if ar, err := asar.Open(p.Asar); err == nil {
 		defer ar.Close()
 		if b, err := ar.ReadFile("package.json"); err == nil {
-			var pkg struct {
-				Version string `json:"version"`
-			}
-			if json.Unmarshal(b, &pkg) == nil && pkg.Version != "" {
-				return pkg.Version
-			}
+			return packageVersion(b)
 		}
 	}
 	return ""
+}
+
+func copyFileContents(src, dst string) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.Create(dst)
+	if err != nil {
+		return err
+	}
+	if _, err := out.ReadFrom(in); err != nil {
+		out.Close()
+		return err
+	}
+	return out.Close()
 }
 
 // CopyDir 递归复制目录。
@@ -276,39 +294,13 @@ func CopyDir(src, dst string) error {
 		if fi.IsDir() {
 			return os.MkdirAll(target, 0o755)
 		}
-		in, err := os.Open(p)
-		if err != nil {
-			return err
-		}
-		defer in.Close()
-		out, err := os.Create(target)
-		if err != nil {
-			return err
-		}
-		if _, err := out.ReadFrom(in); err != nil {
-			out.Close()
-			return err
-		}
-		return out.Close()
+		return copyFileContents(p, target)
 	})
 }
 
 // CopyFile 单文件复制。
 func CopyFile(src, dst string) error {
-	in, err := os.Open(src)
-	if err != nil {
-		return err
-	}
-	defer in.Close()
-	out, err := os.Create(dst)
-	if err != nil {
-		return err
-	}
-	if _, err := out.ReadFrom(in); err != nil {
-		out.Close()
-		return err
-	}
-	return out.Close()
+	return copyFileContents(src, dst)
 }
 
 // DetectTypora 找 Typora 安装目录：缓存 → 注册表 → 常见路径。

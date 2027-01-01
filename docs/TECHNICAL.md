@@ -35,14 +35,14 @@ Typora 是 Electron 应用，主进程代码在 `resources/app.asar` 里：
   → 启动 Typora
 ```
 
-半途失败时，已完成的破坏性步骤按逆序撤销（`patcher/patch.go` 的 `undo` 栈）。回滚 `RollbackPatch` 按相反方向还原并删除授权注册表值。
+半途失败时，已完成的破坏性步骤按逆序撤销（`patcher/patch.go` 的 `undo` 栈），包括解包目录、`app.bak`/`app.asar.bak`/`Typora.exe.bak`、`app.asar`、`Typora.exe` 与已写入的授权注册表值；若回滚步骤自身遇到权限/占用等 I/O 错误，错误会连同原始失败原因一起返回，不会静默吞掉。回滚 `RollbackPatch` 按相反方向还原并删除授权注册表值；`StateUnknown` 时明确报错，不会误报回滚成功。
 
 **激活后安装目录的变更**：
 
 | 文件 | 操作 |
 |---|---|
 | `Typora.exe` | 修改 Fuses（仅 1 位：`OnlyLoadAppFromAsar`） |
-| `Typora.exe.bak` | 新建（原始 exe 备份，已存在时不覆盖） |
+| `Typora.exe.bak` | 新建/刷新（每次激活前从当前原版 exe 重新备份覆盖） |
 | `resources/app.asar` | 重命名为 `app.asar.bak` |
 | `resources/app/` | 新建（解包目录，含注入后的 `launch.dist.js`） |
 | `resources/app.bak/` | 新建（解包目录的原始备份，fs hook 的重定向目标，**不可删除**，删了 Typora 启动即卡死） |
@@ -111,7 +111,7 @@ typoraGO/src/
 ### 2.3 提权与用户注册表重定向
 
 - 非管理员启动时，`system.RelaunchElevated` 用 `ShellExecuteW("runas")` 重启自己，并把原登录用户的 **SID 与配置目录**通过内部参数 `--user-sid` / `--user-profile` 传给提权后的进程。
-- 提权后的进程调用 `system.UseUserHive`：若 `HKCU\Software\Typora` 相关注册表操作落在内置 Administrator 的 hive 上，则把原用户的 `NTUSER.DAT` 临时挂到 `HKEY_USERS\TyporaTool_HKU_<SID>` 并重定向 HKCU 读写，确保授权值写入**真正运行 Typora 的用户**；进程退出时卸载临时配置单元。
+- 提权后的进程调用 `system.UseUserHive`：把 HKCU 操作重定向到原用户——若 `HKEY_USERS\<SID>` 已挂载（含本机已登录用户），直接指向该键；否则把原用户的 `NTUSER.DAT` 临时挂到 `HKEY_USERS\TyporaTool_HKU_<SID>` 再重定向。无论命令行直接退出（`--status` / `--activate` / `--rollback`）还是控制台 EOF 退出，退出前都会清理重定向状态并卸载本工具临时挂载的配置单元，确保授权值写入**真正运行 Typora 的用户**。
 - `RegWriteString` 在键不存在时会自动创建（`RegCreateKeyW`），不再报错误码 2。
 
 ### 2.4 图形界面（Win32 自绘）
@@ -120,4 +120,5 @@ typoraGO/src/
 - 所有按钮走 owner-draw 自绘（`ui.StyleOwnerButton`）：强调按钮（一键激活）主色实心 `#2563EB`、次要按钮白底描边 `#CBD5E1`，含按下 / 禁用态配色，圆角 8px；
 - 窗口、标签、分组框统一浅色背景 `#F3F4F6`，日志区与教程正文白底 `#FFFFFF`（`WM_CTLCOLORSTATIC` / `WM_CTLCOLOREDIT` / `WM_CTLCOLORBTN`），底部提示文字为次要灰色；
 - 单实例锁（命名互斥体 `Local\TyporaTool.SingleInstance`）：重复双击只把已有窗口唤到前台；
-- 教程窗口在独立线程创建（窗口与其消息循环必须同一 OS 线程）。
+- 窗口类按基类名只注册一次并复用，所有窗口共用一个 WndProc 回调按 HWND 分派到对应 `App`；窗口销毁时清理实例映射与字体句柄。执行动作或刷新状态期间统一禁用操作控件，状态刷新完成后恢复；
+- 教程窗口在独立线程创建（窗口与其消息循环必须同一 OS 线程），关闭时结束对应消息循环。

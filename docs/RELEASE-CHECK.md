@@ -60,7 +60,7 @@ pwsh -File tools/check-release.ps1 -Installer <exe> -ReportPath D:\reports\1.14.
 |---|---|
 | `-Installer`（必填） | 官方 Typora 安装包（Inno Setup 封装） |
 | `-Proxy` | 下载 innoextract 时传给 `curl.exe -x` 的代理 |
-| `-ReportPath` | 把最终 `report.md` 另存到指定路径（相对路径按当前目录解析） |
+| `-ReportPath` | 把最终 `report.md` 另存到指定路径（相对路径按当前目录解析）；报告未生成或另存失败时只写警告，不影响最终退出码 |
 | `-InnoExtract` | 指定已有 `innoextract.exe`；不传则自动下载 1.9 便携版到 `%TEMP%\typoratool-releasecheck\bin\`（约 1.8 MB，含解压附带的说明文件与 zip，会保留复用） |
 | `-Keep` | 保留工作目录 `%TEMP%\typoratool-releasecheck\typora-<版本>\`（解包结果、`typoratool-src`、`fixture-work`、`report.md`）；不加则结束即删 |
 

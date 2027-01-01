@@ -33,6 +33,10 @@ var (
 )
 
 func main() {
+	os.Exit(run())
+}
+
+func run() int {
 	var (
 		flagStatus   = flag.Bool("status", false, "只读查看状态")
 		flagActivate = flag.Bool("activate", false, "直接激活")
@@ -68,16 +72,17 @@ func main() {
 			} else {
 				ui.MessageBox("Typora 激活工具", err.Error()+"\n\n请右键本程序选择「以管理员身份运行」。", mbIconWarning)
 			}
-			os.Exit(1)
+			return 1
 		}
 		if *flagCLI || *flagStatus || *flagActivate || *flagRollback {
 			console.Info("已请求管理员权限，请在新窗口继续操作…")
 		}
-		return
+		return 0
 	}
 	if err := system.UseUserHive(*flagUserSID, *flagUserProf); err != nil {
 		console.Warn("用户注册表重定向失败：" + err.Error())
 	}
+	console.SetExitHook(system.CloseCurrentUserHive)
 	defer system.CloseCurrentUserHive()
 
 	cache := patcher.LoadCache()
@@ -85,23 +90,28 @@ func main() {
 	switch {
 	case *flagStatus:
 		attachConsole()
-		os.Exit(runStatus(cache, *flagDir))
+		return runStatus(cache, *flagDir)
 	case *flagActivate:
 		attachConsole()
-		os.Exit(runActivate(cache, *flagDir, *flagMachine, *flagEmail, *flagYes))
+		return runActivate(cache, *flagDir, *flagMachine, *flagEmail, *flagYes)
 	case *flagRollback:
 		attachConsole()
-		os.Exit(runRollback(cache, *flagDir, *flagYes))
+		return runRollback(cache, *flagDir, *flagYes)
 	case *flagCLI:
 		attachConsole()
 		runMenu(cache, *flagDir)
+		return 0
 	default:
 		// 禁止重复启动：已有实例就把它唤到前台，然后静默退出
 		if !ui.AcquireSingleInstance("Local\\TyporaTool.SingleInstance") {
 			ui.FocusWindow("TyporaToolMainWnd")
-			return
+			return 0
 		}
-		RunGUI()
+		if err := RunGUI(); err != nil {
+			console.Fail("创建窗口失败: " + err.Error())
+			return 1
+		}
+		return 0
 	}
 }
 
@@ -257,7 +267,7 @@ func runRollback(cache patcher.Cache, dir string, yes bool) int {
 // ---------------------------------------------------------------- 具体动作
 
 // ensureDir 确定并校验安装目录。
-func ensureDir(cache *patcher.Cache, assumeYes bool) (patcher.Paths, error) {
+func ensureDir(cache *patcher.Cache) (patcher.Paths, error) {
 	if cache.Path != "" {
 		p := patcher.NewPaths(cache.Path)
 		if p.Validate() == nil {
@@ -297,7 +307,7 @@ func doActivate(cache *patcher.Cache, assumeYes bool) {
 }
 
 func activate(cache *patcher.Cache, assumeYes bool) error {
-	p, err := ensureDir(cache, assumeYes)
+	p, err := ensureDir(cache)
 	if err != nil {
 		return err
 	}
@@ -345,7 +355,7 @@ func doRollback(cache *patcher.Cache, assumeYes bool) {
 }
 
 func rollback(cache *patcher.Cache, assumeYes bool) error {
-	p, err := ensureDir(cache, assumeYes)
+	p, err := ensureDir(cache)
 	if err != nil {
 		return err
 	}
@@ -434,6 +444,15 @@ func valueText(v string, ok bool) string {
 	return v
 }
 
+// saveCache 保存缓存；失败时打印统一错误供菜单项提前返回。
+func saveCache(cache patcher.Cache) bool {
+	if err := patcher.SaveCache(cache); err != nil {
+		console.Fail("保存失败：" + err.Error())
+		return false
+	}
+	return true
+}
+
 // doConfig 修改安装目录 / 机器码 / 邮箱。
 func doConfig(cache *patcher.Cache) {
 	fmt.Println()
@@ -455,8 +474,7 @@ func doConfig(cache *patcher.Cache) {
 			return
 		}
 		cache.Path = p.Root
-		if err := patcher.SaveCache(*cache); err != nil {
-			console.Fail("保存失败：" + err.Error())
+		if !saveCache(*cache) {
 			return
 		}
 		console.Ok("安装目录已保存")
@@ -471,8 +489,7 @@ func doConfig(cache *patcher.Cache) {
 			return
 		}
 		cache.MachineCode = mc
-		if err := patcher.SaveCache(*cache); err != nil {
-			console.Fail("保存失败：" + err.Error())
+		if !saveCache(*cache) {
 			return
 		}
 		console.Ok("机器码已保存：fingerprint=" + mi.I)
@@ -482,8 +499,7 @@ func doConfig(cache *patcher.Cache) {
 			return
 		}
 		cache.Email = em
-		if err := patcher.SaveCache(*cache); err != nil {
-			console.Fail("保存失败：" + err.Error())
+		if !saveCache(*cache) {
 			return
 		}
 		console.Ok("邮箱已保存")

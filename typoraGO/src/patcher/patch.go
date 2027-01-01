@@ -110,6 +110,20 @@ var trialDirs = []string{
 // trialRegValues 是试用态相关的注册表值（RegKey 下，只有进入试用态才会写）。
 var trialRegValues = []string{"SLicense", "IDate", "TrialStart", "TDate", "FirstLaunch", "LaunchCount"}
 
+// runUndo 逆序执行 undo 栈，并收集所有失败的步骤。
+func runUndo(undo []func() error) error {
+	var failures []string
+	for i := len(undo) - 1; i >= 0; i-- {
+		if err := undo[i](); err != nil {
+			failures = append(failures, err.Error())
+		}
+	}
+	if len(failures) > 0 {
+		return fmt.Errorf("%s", strings.Join(failures, "；"))
+	}
+	return nil
+}
+
 // ApplyPatch 执行完整打补丁流程。log 用于向界面输出进度。
 func ApplyPatch(p Paths, mi MachineInfo, email string, log func(string)) error {
 	if err := p.Validate(); err != nil {
@@ -124,12 +138,14 @@ func ApplyPatch(p Paths, mi MachineInfo, email string, log func(string)) error {
 		return fmt.Errorf("没有找到 resources\\app.asar，无法确认这是完整的 Typora 安装目录")
 	}
 
-	// 出错时把已做的破坏性改动收回去
-	undo := []func(){}
-	rollbackNow := func() {
-		for i := len(undo) - 1; i >= 0; i-- {
-			undo[i]()
+	// 出错时把已做的破坏性改动收回去；回滚本身失败也一并汇报
+	undo := []func() error{}
+	rollbackNow := func() error { return runUndo(undo) }
+	fail := func(err error) error {
+		if rbErr := rollbackNow(); rbErr != nil {
+			return fmt.Errorf("%w（回滚未完成：%v）", err, rbErr)
 		}
+		return err
 	}
 
 	log("清理试用期数据…")
@@ -141,46 +157,77 @@ func ApplyPatch(p Paths, mi MachineInfo, email string, log func(string)) error {
 			return fmt.Errorf("删除旧的 app 目录失败: %w", err)
 		}
 	}
+	undo = append(undo, func() error {
+		if err := os.RemoveAll(p.AppDir); err != nil {
+			return fmt.Errorf("清理 app 目录失败: %w", err)
+		}
+		return nil
+	})
 	ar, err := asar.Open(p.Asar)
 	if err != nil {
-		return err
+		return fail(err)
 	}
 	err = ar.ExtractAll(p.AppDir)
 	ar.Close()
 	if err != nil {
-		return fmt.Errorf("解包失败: %w", err)
+		return fail(fmt.Errorf("解包失败: %w", err))
 	}
-	undo = append(undo, func() { _ = os.RemoveAll(p.AppDir) })
 
 	log("备份原始 app 目录 → resources\\app.bak …")
 	if Exists(p.AppBakDir) {
 		if err := os.RemoveAll(p.AppBakDir); err != nil {
-			return fmt.Errorf("删除旧的 app.bak 失败: %w", err)
+			return fail(fmt.Errorf("删除旧的 app.bak 失败: %w", err))
 		}
 	}
+	undo = append(undo, func() error {
+		if err := os.RemoveAll(p.AppBakDir); err != nil {
+			return fmt.Errorf("清理 app.bak 失败: %w", err)
+		}
+		return nil
+	})
 	if err := CopyDir(p.AppDir, p.AppBakDir); err != nil {
-		return fmt.Errorf("备份 app 目录失败: %w", err)
+		return fail(fmt.Errorf("备份 app 目录失败: %w", err))
 	}
-	undo = append(undo, func() { _ = os.RemoveAll(p.AppBakDir) })
 
 	log("备份原始 app.asar → app.asar.bak …")
 	if Exists(p.AsarBak) {
-		_ = os.Remove(p.AsarBak)
+		if err := os.Remove(p.AsarBak); err != nil {
+			return fail(fmt.Errorf("删除旧的 app.asar.bak 失败: %w", err))
+		}
 	}
 	if err := os.Rename(p.Asar, p.AsarBak); err != nil {
-		return fmt.Errorf("重命名 app.asar 失败: %w", err)
+		return fail(fmt.Errorf("重命名 app.asar 失败: %w", err))
 	}
-	undo = append(undo, func() { _ = os.Rename(p.AsarBak, p.Asar) })
+	undo = append(undo, func() error {
+		if err := os.Rename(p.AsarBak, p.Asar); err != nil {
+			return fmt.Errorf("还原 app.asar 失败: %w", err)
+		}
+		return nil
+	})
 
 	log("备份 Typora.exe 并关闭 OnlyLoadAppFromAsar 保险丝 …")
-	if !Exists(p.ExeBak) {
-		if err := CopyFile(p.Exe, p.ExeBak); err != nil {
-			return fmt.Errorf("备份 Typora.exe 失败: %w", err)
+	if Exists(p.ExeBak) {
+		if err := os.Remove(p.ExeBak); err != nil {
+			return fail(fmt.Errorf("删除旧的 Typora.exe.bak 失败: %w", err))
 		}
-		undo = append(undo, func() { _ = os.Remove(p.ExeBak) })
 	}
+	if err := CopyFile(p.Exe, p.ExeBak); err != nil {
+		if rmErr := os.Remove(p.ExeBak); rmErr != nil && !os.IsNotExist(rmErr) {
+			return fail(fmt.Errorf("备份 Typora.exe 失败: %w（清理不完整的备份失败：%v）", err, rmErr))
+		}
+		return fail(fmt.Errorf("备份 Typora.exe 失败: %w", err))
+	}
+	undo = append(undo, func() error {
+		if err := os.Remove(p.Exe); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("删除已修改的 Typora.exe 失败: %w", err)
+		}
+		if err := os.Rename(p.ExeBak, p.Exe); err != nil {
+			return fmt.Errorf("从备份恢复 Typora.exe 失败: %w", err)
+		}
+		return nil
+	})
 	if _, err := fuses.DisableOnlyLoadAppFromAsar(p.Exe); err != nil {
-		return fmt.Errorf("修改保险丝失败: %w", err)
+		return fail(fmt.Errorf("修改保险丝失败: %w", err))
 	}
 
 	log("注入授权模块 …")
@@ -192,8 +239,7 @@ func ApplyPatch(p Paths, mi MachineInfo, email string, log func(string)) error {
 		Date:        TodayStr(),
 	}
 	if err := InjectHook(p.LaunchDist, ent, false); err != nil {
-		rollbackNow()
-		return err
+		return fail(err)
 	}
 
 	log("写入授权信息 …")
@@ -201,13 +247,23 @@ func ApplyPatch(p Paths, mi MachineInfo, email string, log func(string)) error {
 		return nil
 	}
 	if err := system.RegWriteString(RegKey, "SLicense", SlicenseValue); err != nil {
-		rollbackNow()
-		return err
+		return fail(err)
 	}
+	undo = append(undo, func() error {
+		if err := system.RegDeleteValue(RegKey, "SLicense"); err != nil {
+			return fmt.Errorf("清理授权值 SLicense 失败: %w", err)
+		}
+		return nil
+	})
 	if err := system.RegWriteString(RegKey, "IDate", TodayStr()); err != nil {
-		rollbackNow()
-		return err
+		return fail(err)
 	}
+	undo = append(undo, func() error {
+		if err := system.RegDeleteValue(RegKey, "IDate"); err != nil {
+			return fmt.Errorf("清理授权值 IDate 失败: %w", err)
+		}
+		return nil
+	})
 	return nil
 }
 
@@ -216,8 +272,11 @@ func RollbackPatch(p Paths, log func(string)) error {
 	if err := p.Validate(); err != nil {
 		return err
 	}
-	if p.State() == StateClean {
+	switch p.State() {
+	case StateClean:
 		return fmt.Errorf("这个 Typora 现在是官方原版，无需回滚")
+	case StateUnknown:
+		return fmt.Errorf("无法识别安装目录状态（缺 app.asar 且缺 app 目录），无法回滚")
 	}
 	if Exists(p.AsarBak) {
 		log("还原 app.asar …")

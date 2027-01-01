@@ -161,10 +161,46 @@ func (a *Archive) walk(rel string, entries map[string]*Entry, dest string) error
 	return nil
 }
 
+// followLinks 跟随符号链接找到最终条目，返回解析后的条目与相对路径；缺失或成环时报错。
+func (a *Archive) followLinks(rel string, e *Entry) (*Entry, string, error) {
+	if e == nil {
+		return nil, rel, fmt.Errorf("归档内文件不存在：%s", rel)
+	}
+	seen := map[string]bool{}
+	for e.Link != "" {
+		if seen[rel] {
+			return nil, rel, fmt.Errorf("归档内符号链接成环：%s", rel)
+		}
+		seen[rel] = true
+		rel = e.Link
+		e = a.Lookup(rel)
+		if e == nil {
+			return nil, rel, fmt.Errorf("归档内链接目标不存在：%s", rel)
+		}
+	}
+	return e, rel, nil
+}
+
+func parseEntryOffset(s string) (int64, error) {
+	if s == "" {
+		return 0, nil
+	}
+	off, err := strconv.ParseInt(s, 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("偏移解析失败 %q: %w", s, err)
+	}
+	if off < 0 {
+		return 0, fmt.Errorf("偏移非法 %q", s)
+	}
+	return off, nil
+}
+
 func (a *Archive) extractFile(rel string, e *Entry, dest string) error {
 	// Windows 下符号链接按普通文件处理（与 asar CLI 的 followLinks 行为一致）
-	if e.Link != "" {
-		return a.extractFile(e.Link, a.Lookup(e.Link), dest)
+	var err error
+	e, rel, err = a.followLinks(rel, e)
+	if err != nil {
+		return err
 	}
 	var src io.Reader
 	if e.Unpacked {
@@ -175,11 +211,12 @@ func (a *Archive) extractFile(rel string, e *Entry, dest string) error {
 		defer f.Close()
 		src = f
 	} else {
-		off := int64(0)
-		if e.Offset != "" {
-			if _, err := fmt.Sscanf(e.Offset, "%d", &off); err != nil {
-				return fmt.Errorf("偏移解析失败 %q: %w", e.Offset, err)
-			}
+		off, err := parseEntryOffset(e.Offset)
+		if err != nil {
+			return err
+		}
+		if e.Size < 0 {
+			return fmt.Errorf("文件大小非法：%d", e.Size)
 		}
 		src = io.NewSectionReader(a.file, a.DataStart+off, e.Size)
 	}
@@ -200,12 +237,20 @@ func (a *Archive) ReadFile(rel string) ([]byte, error) {
 	if e == nil {
 		return nil, fmt.Errorf("归档内没有 %s", rel)
 	}
+	var err error
+	e, rel, err = a.followLinks(rel, e)
+	if err != nil {
+		return nil, err
+	}
 	if e.Unpacked {
 		return os.ReadFile(filepath.Join(a.unpackedPath(), rel))
 	}
-	off := int64(0)
-	if e.Offset != "" {
-		off, _ = strconv.ParseInt(e.Offset, 10, 64)
+	off, err := parseEntryOffset(e.Offset)
+	if err != nil {
+		return nil, err
+	}
+	if e.Size < 0 {
+		return nil, fmt.Errorf("文件大小非法：%d", e.Size)
 	}
 	buf := make([]byte, e.Size)
 	if _, err := a.file.ReadAt(buf, a.DataStart+off); err != nil {

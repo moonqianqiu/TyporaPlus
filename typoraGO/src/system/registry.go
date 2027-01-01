@@ -36,6 +36,7 @@ var (
 	userHive       syscall.Handle
 	userHiveRoot   syscall.Handle
 	userHiveSubKey string
+	userHiveLoaded bool // 仅当 UseUserHive 真正加载了临时 hive 时为 true，关闭时才需要卸载
 )
 
 // UseUserHive 把 HKCU 操作重定向到指定用户的 NTUSER.DAT。
@@ -48,15 +49,23 @@ func UseUserHive(sid, profile string) error {
 	if sid == "" || profile == "" {
 		return nil
 	}
+	redirect := func(subKey string) {
+		userHive = syscall.HKEY_USERS
+		userHiveRoot = syscall.HKEY_USERS
+		userHiveSubKey = subKey
+		userHiveLoaded = false
+	}
 	h, err := regOpen(syscall.HKEY_USERS, sid, keyAllAccess)
 	if err == nil {
 		procRegCloseKey.Call(uintptr(h))
+		redirect(sid)
 		return nil
 	}
 	if sid != "" {
 		probe, probeErr := regOpen(syscall.HKEY_USERS, sid+`\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders`, keyRead)
 		if probeErr == nil {
 			procRegCloseKey.Call(uintptr(probe))
+			redirect(sid)
 			return nil
 		}
 	}
@@ -76,6 +85,7 @@ func UseUserHive(sid, profile string) error {
 			userHive = syscall.HKEY_USERS
 			userHiveRoot = syscall.HKEY_USERS
 			userHiveSubKey = name
+			userHiveLoaded = true
 			return nil
 		}
 		if r != 5 && r != 183 {
@@ -85,12 +95,15 @@ func UseUserHive(sid, profile string) error {
 	return fmt.Errorf("加载用户注册表配置单元失败：临时键名冲突")
 }
 
-// CloseCurrentUserHive 卸载 UseUserHive 加载的临时配置单元。
+// CloseCurrentUserHive 卸载 UseUserHive 加载的临时配置单元，并清空重定向状态。
 func CloseCurrentUserHive() {
-	if userHive == 0 || userHiveRoot != syscall.HKEY_USERS {
-		return
+	if userHiveLoaded && userHive != 0 && userHiveRoot == syscall.HKEY_USERS && userHiveSubKey != "" {
+		procRegUnLoadKey.Call(uintptr(userHiveRoot), uintptr(unsafe.Pointer(utf16Ptr(userHiveSubKey))))
 	}
-	procRegUnLoadKey.Call(uintptr(userHiveRoot), uintptr(unsafe.Pointer(utf16Ptr(userHiveSubKey))))
+	userHive = 0
+	userHiveRoot = 0
+	userHiveSubKey = ""
+	userHiveLoaded = false
 }
 
 // currentUserRoot 返回当前配置对应的 HKCU 根键；普通启动直接用 HKCU。

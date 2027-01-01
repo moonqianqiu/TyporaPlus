@@ -5,9 +5,24 @@ package ui
 
 import (
 	"os"
+	"strconv"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"unsafe"
+)
+
+var classSeq atomic.Uint64
+
+// 窗口类与窗口实例登记表：
+//   - 同一基类名只注册一次窗口类，后续窗口复用同一类，避免重复注册累积；
+//   - 所有窗口共用一个 WndProc 回调，按 HWND 分派到对应 App，互不串 handler。
+var (
+	classMu      sync.Mutex
+	classNames   = map[string]string{} // 请求类名 → 实际注册类名
+	appMu        sync.RWMutex
+	apps         = map[syscall.Handle]*App{}
+	wndProcEntry uintptr
 )
 
 // ---- Win32 常量（本包内部使用）----
@@ -32,11 +47,12 @@ const (
 	cbsDropdown = 0x0002
 	cbsAutoH    = 0x0040
 
-	wmSetText  = 0x000C
-	wmSetFont  = 0x0030
-	emSetSel   = 0x00B1
-	emReplSel  = 0x00C2
-	wmDrawItem = 0x002B
+	wmSetText   = 0x000C
+	wmSetFont   = 0x0030
+	wmNcDestroy = 0x0082
+	emSetSel    = 0x00B1
+	emReplSel   = 0x00C2
+	wmDrawItem  = 0x002B
 
 	wmCtlColorEdit   = 0x0133
 	wmCtlColorBtn    = 0x0135
@@ -121,6 +137,9 @@ var (
 	pSetBkMode        = gdi32.NewProc("SetBkMode")
 	pSetTextColor     = gdi32.NewProc("SetTextColor")
 	pSetBkColor       = gdi32.NewProc("SetBkColor")
+	pMessageBeep      = user32.NewProc("MessageBeep")
+	pPostMessageW     = user32.NewProc("PostMessageW")
+	pMessageBoxW      = user32.NewProc("MessageBoxW")
 
 	// DPI 相关
 	pSetProcessDpiAwarenessContext = user32.NewProc("SetProcessDpiAwarenessContext")
@@ -246,9 +265,10 @@ type Handler func(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) bool
 
 // App 管理一个主窗口与其控件。
 type App struct {
-	Hwnd  syscall.Handle
-	font  uintptr
-	items map[uintptr]syscall.Handle
+	Hwnd    syscall.Handle
+	handler Handler
+	font    uintptr
+	items   map[uintptr]syscall.Handle
 
 	// 自绘与配色状态（均以控件句柄为键）
 	ownerBtns  map[syscall.Handle]bool
@@ -257,14 +277,76 @@ type App struct {
 	textColors map[syscall.Handle]uintptr
 }
 
+func init() {
+	wndProcEntry = syscall.NewCallback(globalWndProc)
+}
+
+// globalWndProc 是所有窗口共用的窗口过程，按 HWND 找到对应 App 再分派消息。
+func globalWndProc(hwnd syscall.Handle, msg uint32, wp uintptr, lp unsafe.Pointer) uintptr {
+	if msg == wmNcDestroy {
+		appMu.Lock()
+		a := apps[hwnd]
+		delete(apps, hwnd)
+		appMu.Unlock()
+		if a != nil && a.font != 0 {
+			pDeleteObject.Call(a.font)
+			a.font = 0
+		}
+		r, _, _ := pDefWindowProcW.Call(uintptr(hwnd), uintptr(msg), wp, uintptr(lp))
+		return r
+	}
+	appMu.RLock()
+	a := apps[hwnd]
+	appMu.RUnlock()
+	if a != nil {
+		if r, handled := a.intercept(msg, wp, lp); handled {
+			return r
+		}
+		if a.handler != nil && a.handler(hwnd, msg, wp, uintptr(lp)) {
+			return 0
+		}
+	}
+	r, _, _ := pDefWindowProcW.Call(uintptr(hwnd), uintptr(msg), wp, uintptr(lp))
+	return r
+}
+
+// registerWindowClass 按需注册窗口类并缓存；同一基类名重复创建时复用该类。
+// 同名类已存在（ERROR_CLASS_ALREADY_EXISTS=1410）时注册唯一类名，避免撞上外部类。
+func registerWindowClass(class string, wc *wndClassEx) (string, error) {
+	classMu.Lock()
+	defer classMu.Unlock()
+	if name, ok := classNames[class]; ok {
+		wc.ClassName = w16(name)
+		return name, nil
+	}
+	name := class
+	for attempt := 0; attempt < 256; attempt++ {
+		wc.ClassName = w16(name)
+		r, _, callErr := pRegisterClassExW.Call(uintptr(unsafe.Pointer(wc)))
+		if r != 0 {
+			classNames[class] = name
+			return name, nil
+		}
+		if callErr == nil || callErr != syscall.Errno(1410) {
+			if callErr == nil {
+				callErr = syscall.EINVAL
+			}
+			return "", callErr
+		}
+		name = class + "#" + strconv.FormatUint(classSeq.Add(1), 10)
+	}
+	return "", syscall.Errno(1410)
+}
+
 // NewApp 创建主窗口（居中显示，微软雅黑字体）。
-// class 必须全局唯一；title 是窗口标题；handler 是消息回调（可传 nil）。
+// class 是首选窗口类名；若已被占用会自动追加唯一后缀，title 是窗口标题；handler 是消息回调（可传 nil）。
 func NewApp(class, title string, width, height int32, handler Handler) (*App, error) {
 	InitDPI()
 	initPalette()
 	inst, _, _ := pGetModuleHandleW.Call(0)
 
 	a := &App{
+		handler:    handler,
 		items:      map[uintptr]syscall.Handle{},
 		ownerBtns:  map[syscall.Handle]bool{},
 		primary:    map[syscall.Handle]bool{},
@@ -272,21 +354,10 @@ func NewApp(class, title string, width, height int32, handler Handler) (*App, er
 		textColors: map[syscall.Handle]uintptr{},
 	}
 
-	cb := syscall.NewCallback(func(hwnd syscall.Handle, msg uint32, wp uintptr, lp unsafe.Pointer) uintptr {
-		if r, handled := a.intercept(msg, wp, lp); handled {
-			return r
-		}
-		if handler != nil && handler(hwnd, msg, wp, uintptr(lp)) {
-			return 0
-		}
-		r, _, _ := pDefWindowProcW.Call(uintptr(hwnd), uintptr(msg), wp, uintptr(lp))
-		return r
-	})
 	var wc wndClassEx
 	wc.Size = uint32(unsafe.Sizeof(wc))
-	wc.WndProc = cb
+	wc.WndProc = wndProcEntry
 	wc.Instance = syscall.Handle(inst)
-	wc.ClassName = w16(class)
 	wc.Background = syscall.Handle(bgBrush)
 	// 窗口/任务栏图标：从 exe 自身的图标资源按索引取（不依赖资源 ID），
 	// 不设的话 Windows 会给默认的通用图标。
@@ -300,12 +371,9 @@ func NewApp(class, title string, width, height int32, handler Handler) (*App, er
 			wc.IconSm = syscall.Handle(small)
 		}
 	}
-	// 同一个类重复注册会返回 ERROR_CLASS_ALREADY_EXISTS(1410)，这是允许的
-	//（教程窗口可以反复打开）
-	if r, _, _ := pRegisterClassExW.Call(uintptr(unsafe.Pointer(&wc))); r == 0 {
-		if err := syscall.GetLastError(); err != nil && err.(syscall.Errno) != 1410 {
-			return nil, err
-		}
+	className, err := registerWindowClass(class, &wc)
+	if err != nil {
+		return nil, err
 	}
 
 	width = S(width)
@@ -324,7 +392,7 @@ func NewApp(class, title string, width, height int32, handler Handler) (*App, er
 
 	h, _, err := pCreateWindowExW.Call(
 		0,
-		uintptr(unsafe.Pointer(w16(class))),
+		uintptr(unsafe.Pointer(w16(className))),
 		uintptr(unsafe.Pointer(w16(title))),
 		uintptr(wsOverlappedWindow),
 		uintptr(x), uintptr(y), uintptr(width), uintptr(height),
@@ -333,6 +401,9 @@ func NewApp(class, title string, width, height int32, handler Handler) (*App, er
 		return nil, err
 	}
 	a.Hwnd = syscall.Handle(h)
+	appMu.Lock()
+	apps[a.Hwnd] = a
+	appMu.Unlock()
 	// 微软雅黑，字高随 DPI 放大（CreateFontW 负值 = 字符高度，用补码传）
 	fontH := int32(-(float64(baseFontHeight) * dpiScale))
 	a.font, _, _ = pCreateFontW.Call(
@@ -537,11 +608,11 @@ func (a *App) SetButtonsEnabled(ids []uintptr, on bool) {
 }
 
 // Beep 提示音（0=OK，-1=错误）。
-func Beep(kind uint32) { user32.NewProc("MessageBeep").Call(uintptr(int32(kind))) }
+func Beep(kind uint32) { pMessageBeep.Call(uintptr(int32(kind))) }
 
 // PostMessage 投递消息（异步，立即返回）。跨线程通知一律用它，避免死锁。
 func PostMessage(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) {
-	user32.NewProc("PostMessageW").Call(uintptr(hwnd), uintptr(msg), wParam, lParam)
+	pPostMessageW.Call(uintptr(hwnd), uintptr(msg), wParam, lParam)
 }
 
 // PostQuit 结束消息循环。
@@ -654,7 +725,7 @@ func TakeString(id uintptr) string {
 
 // MessageBox 弹提示框（0=信息，0x30=警告，0x10=错误）。
 func MessageBox(title, text string, icon uintptr) {
-	user32.NewProc("MessageBoxW").Call(0,
+	pMessageBoxW.Call(0,
 		uintptr(unsafe.Pointer(w16(text))),
 		uintptr(unsafe.Pointer(w16(title))),
 		icon)

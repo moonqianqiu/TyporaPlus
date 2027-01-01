@@ -12,6 +12,8 @@
 用法：python make_icon.py <源图路径> <输出 ico 路径>
 """
 import sys
+from pathlib import Path
+
 from PIL import Image, ImageDraw
 
 SRC_DEFAULT = r"D:\Apps\Typora\resources\assets\icon\icon_512x512@2x.png"
@@ -153,39 +155,47 @@ def compose(t_glyph: Image.Image, size: int) -> Image.Image:
     return card
 
 
+def render_preview(frames, background):
+    """把各尺寸图标排成一行预览图。"""
+    pad = 10
+    w = sum(s + pad for s in SIZES) + pad
+    h = max(SIZES) + pad * 2
+    prev = Image.new("RGBA", (w, h), background)
+    x = pad
+    for f in frames:
+        prev.alpha_composite(f, (x, pad + (max(SIZES) - f.size[0]) // 2))
+        x += f.size[0] + pad
+    return prev
+
+
+def derived_path(out_path: Path, suffix: str) -> Path:
+    """按输出主路径派生同目录产物；仅 .ico 后缀时去掉扩展名，非 .ico 路径不互相覆盖。"""
+    base = out_path.with_suffix("") if out_path.suffix.lower() == ".ico" else out_path
+    return base.with_name(base.name + suffix)
+
+
 def main() -> None:
     src_path = sys.argv[1] if len(sys.argv) > 1 else SRC_DEFAULT
-    out_path = sys.argv[2] if len(sys.argv) > 2 else OUT_DEFAULT
+    out_path = Path(sys.argv[2] if len(sys.argv) > 2 else OUT_DEFAULT)
     src = Image.open(src_path)
     t_glyph = extract_t(src)
     print(f"T 字形尺寸: {t_glyph.size}")
 
     frames = [compose(t_glyph, s) for s in SIZES]
-    frames[-1].save(out_path, format="ICO",
+    frames[-1].save(str(out_path), format="ICO",
                     sizes=[(s, s) for s in SIZES])
     print(f"已生成 {out_path}（{len(SIZES)} 个尺寸: {SIZES}）")
 
     # 独立 logo：单独一张 256px PNG（README / 发布页用），不是多尺寸拼图
-    logo = out_path.replace(".ico", "-logo.png")
-    frames[-1].save(logo)
+    logo = derived_path(out_path, "-logo.png")
+    frames[-1].save(str(logo))
     print(f"已生成独立 logo {logo}（256px 单图）")
 
     # 预览：白底一行 + 黑底一行，按 1:1 与放大各看一遍
-    pad = 10
-    w = sum(s + pad for s in SIZES) + pad
-    h = max(SIZES) + pad * 2
-    prev = Image.new("RGBA", (w, h), (255, 255, 255, 255))
-    x = pad
-    for f in frames:
-        prev.alpha_composite(f, (x, pad + (max(SIZES) - f.size[0]) // 2))
-        x += f.size[0] + pad
-    prev.save(out_path.replace(".ico", "-preview-light.png"))
-    dark = Image.new("RGBA", (w, h), (24, 24, 24, 255))
-    x = pad
-    for f in frames:
-        dark.alpha_composite(f, (x, pad + (max(SIZES) - f.size[0]) // 2))
-        x += f.size[0] + pad
-    dark.save(out_path.replace(".ico", "-preview-dark.png"))
+    render_preview(frames, (255, 255, 255, 255)).save(
+        str(derived_path(out_path, "-preview-light.png")))
+    render_preview(frames, (24, 24, 24, 255)).save(
+        str(derived_path(out_path, "-preview-dark.png")))
     print("预览已生成")
 
 

@@ -13,8 +13,30 @@ import (
 
 var (
 	colorOn   = true
-	lineInput = bufio.NewReader(os.Stdin)
+	inputFile *os.File
+	lineInput *bufio.Reader
+	exitHook  func()
 )
+
+// inputReader 返回当前 os.Stdin 对应的缓冲读取器。
+// attachConsole 等场景会重新赋值 os.Stdin，因此不能在包初始化时绑定旧句柄。
+func inputReader() *bufio.Reader {
+	if lineInput == nil || inputFile != os.Stdin {
+		inputFile = os.Stdin
+		lineInput = bufio.NewReader(os.Stdin)
+	}
+	return lineInput
+}
+
+// SetExitHook 注册 ReadLine 遇到 EOF 直接退出前的清理回调（可传 nil 清除）。
+func SetExitHook(fn func()) { exitHook = fn }
+
+func exitNow(code int) {
+	if exitHook != nil {
+		exitHook()
+	}
+	os.Exit(code)
+}
 
 const (
 	cReset  = "\x1b[0m"
@@ -51,9 +73,9 @@ func Banner() {
 // ReadLine 读一行输入，去掉首尾空白。
 // stdin 结束（EOF / Ctrl+Z / 管道耗尽）时直接退出程序，避免菜单空转。
 func ReadLine() string {
-	s, err := lineInput.ReadString('\n')
+	s, err := inputReader().ReadString('\n')
 	if err != nil && s == "" {
-		os.Exit(0)
+		exitNow(0)
 	}
 	return strings.TrimSpace(s)
 }
@@ -89,11 +111,12 @@ func Confirm(prompt string, def bool) bool {
 // Pause 等用户按回车。
 func Pause() {
 	fmt.Print(Paint(cDim, "  按回车继续…"))
-	_, _ = lineInput.ReadString('\n')
+	_, _ = inputReader().ReadString('\n')
 }
 
 // Ok / Warn / Fail / Info 打印一条“成功/提示/失败/细节”。
-func Ok(msg string)   { fmt.Println("  " + Paint(cGreen, "✓ ") + msg) }
-func Warn(msg string) { fmt.Println("  " + Paint(cYellow, "! ") + msg) }
-func Fail(msg string) { fmt.Println("  " + Paint(cRed, "✗ ") + msg) }
-func Info(msg string) { fmt.Println("  " + Paint(cDim, "· ") + msg) }
+func printLine(color, mark, msg string) { fmt.Println("  " + Paint(color, mark) + msg) }
+func Ok(msg string)                     { printLine(cGreen, "✓ ", msg) }
+func Warn(msg string)                   { printLine(cYellow, "! ", msg) }
+func Fail(msg string)                   { printLine(cRed, "✗ ", msg) }
+func Info(msg string)                   { printLine(cDim, "· ", msg) }

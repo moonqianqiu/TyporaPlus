@@ -66,6 +66,28 @@ func CurrentUserIdentity() (UserIdentity, error) {
 	return UserIdentity{SID: sid, Profile: profile}, nil
 }
 
+// stripElevationFlags 去掉旧提权标记及 --user-sid/--user-profile 及其值，
+// 避免孤立的参数值让提权后进程的 flag 解析提前终止。
+func stripElevationFlags(args []string) []string {
+	filtered := make([]string, 0, len(args))
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "--no-elevate":
+			continue
+		case a == "--user-sid" || a == "--user-profile":
+			if i+1 < len(args) {
+				i++
+			}
+			continue
+		case strings.HasPrefix(a, "--user-sid=") || strings.HasPrefix(a, "--user-profile="):
+			continue
+		}
+		filtered = append(filtered, a)
+	}
+	return filtered
+}
+
 // RelaunchElevated 以管理员身份重启自己，成功启动后调用方应直接退出。
 // 传 noElevate 标记防止提权后的进程再次尝试提权，并保留提权前的用户身份。
 func RelaunchElevated(identity UserIdentity) error {
@@ -74,13 +96,7 @@ func RelaunchElevated(identity UserIdentity) error {
 		return err
 	}
 	args := osArgs()
-	filtered := args[:0:0]
-	for _, a := range args {
-		if a != "--no-elevate" && a != "--user-sid" && a != "--user-profile" &&
-			!strings.HasPrefix(a, "--user-sid=") && !strings.HasPrefix(a, "--user-profile=") {
-			filtered = append(filtered, a)
-		}
-	}
+	filtered := stripElevationFlags(args)
 	filtered = append(filtered, "--no-elevate")
 	if identity.SID != "" && identity.Profile != "" {
 		filtered = append(filtered, "--user-sid", identity.SID, "--user-profile", identity.Profile)

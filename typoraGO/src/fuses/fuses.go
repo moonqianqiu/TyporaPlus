@@ -16,6 +16,7 @@ package fuses
 import (
 	"bytes"
 	"fmt"
+	"io"
 	"os"
 )
 
@@ -60,6 +61,9 @@ func Read(path string) ([]Info, error) {
 	for pos < size {
 		n, err := f.ReadAt(buf, pos)
 		if n <= 0 {
+			if err != nil && err != io.EOF {
+				return nil, err
+			}
 			break
 		}
 		hay := buf[:n]
@@ -71,7 +75,10 @@ func Read(path string) ([]Info, error) {
 			}
 			abs := pos + int64(start+idx)
 			hdr := make([]byte, fuseWireHeaderLen+maxWireLen)
-			m, _ := f.ReadAt(hdr, abs+int64(len(sentinel)))
+			m, readErr := f.ReadAt(hdr, abs+int64(len(sentinel)))
+			if readErr != nil && readErr != io.EOF {
+				return nil, fmt.Errorf("读取保险丝头失败（偏移 %d）: %w", abs, readErr)
+			}
 			if m < fuseWireHeaderLen {
 				return nil, fmt.Errorf("保险丝头读取不完整（偏移 %d）", abs)
 			}
@@ -85,6 +92,9 @@ func Read(path string) ([]Info, error) {
 			start += idx + 1
 		}
 		if err != nil {
+			if err != io.EOF {
+				return nil, err
+			}
 			break
 		}
 		pos += chunk
@@ -117,12 +127,6 @@ func DisableOnlyLoadAppFromAsar(path string) (bool, error) {
 	if len(fuses) > 2 {
 		return false, fmt.Errorf("二进制中出现 %d 个哨兵（最多应为 2 个），文件可能已损坏", len(fuses))
 	}
-	f, err := os.OpenFile(path, os.O_RDWR, 0)
-	if err != nil {
-		return false, err
-	}
-	defer f.Close()
-	changed := false
 	for _, fi := range fuses {
 		if int(fi.Version) != fuseV1Version {
 			return false, fmt.Errorf("保险丝版本 %d 与预期 %d 不符，请升级本工具", fi.Version, fuseV1Version)
@@ -130,18 +134,42 @@ func DisableOnlyLoadAppFromAsar(path string) (bool, error) {
 		if len(fi.Wire) <= fuseOnlyLoadAppFromAsar {
 			return false, fmt.Errorf("保险丝线过短（%d）", len(fi.Wire))
 		}
+	}
+	f, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		return false, err
+	}
+	defer f.Close()
+	type writtenByte struct {
+		pos int64
+		old byte
+	}
+	written := []writtenByte{}
+	rollback := func() {
+		for i := len(written) - 1; i >= 0; i-- {
+			_, _ = f.WriteAt([]byte{written[i].old}, written[i].pos)
+		}
+	}
+	changed := false
+	for _, fi := range fuses {
 		cur := fi.Wire[fuseOnlyLoadAppFromAsar]
 		if cur == fuseRemoved || cur == fuseDisable {
 			continue
 		}
-		wirePos := fi.Pos + int64(len(sentinel)) + fuseWireHeaderLen
-		if _, err := f.WriteAt([]byte{fuseDisable}, wirePos+fuseOnlyLoadAppFromAsar); err != nil {
+		wirePos := fi.Pos + int64(len(sentinel)) + fuseWireHeaderLen + fuseOnlyLoadAppFromAsar
+		written = append(written, writtenByte{pos: wirePos, old: cur})
+		if _, err := f.WriteAt([]byte{fuseDisable}, wirePos); err != nil {
+			rollback()
 			return false, err
 		}
 		changed = true
 	}
 	if changed {
-		_ = f.Sync()
+		if err := f.Sync(); err != nil {
+			rollback()
+			_ = f.Sync()
+			return false, fmt.Errorf("刷新 Typora.exe 失败: %w", err)
+		}
 	}
 	return changed, nil
 }
