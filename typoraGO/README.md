@@ -1,8 +1,3 @@
-<p align="center">
-  <img src="assets/typoratool-logo.png" width="112" alt="typoratool 图标"/><br/>
-  <b>typoratool</b>
-</p>
-
 # typoratool — Typora 激活工具（Go 版）
 
 Windows 平台的 Typora 本地激活工具：**单文件 exe、零第三方依赖、不装 Node 也能跑**。
@@ -72,8 +67,7 @@ typoraGO/
 ├── typoratool.exe       构建产物（不入库，已 gitignore）
 ├── assets/
 │   ├── typoratool.ico            程序图标（9 个尺寸，从 Typora 原版 T 图标重绘）
-│   ├── typoratool.exe.manifest   只声明 DPI 感知 + asInvoker
-│   └── typoratool-logo.png       README 用 logo
+│   └── typoratool.exe.manifest   只声明 DPI 感知 + asInvoker
 ├── tools/
 │   ├── make_icon.py     重新生成图标（需 Pillow；源图取 Typora 的 icon_512x512@2x.png）
 │   └── releasecheck/    新版本安装包兼容性核查（go run ./tools/releasecheck，由 tools/check-release.ps1 调用）
