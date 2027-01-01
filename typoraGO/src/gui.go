@@ -5,9 +5,9 @@ package main
 // 图形界面（业务层）：双击 exe 默认入口；控制台菜单加 --cli。
 // Win32 原语全部封装在 ui 包，本文件只做布局与业务接线。
 //
-// 布局（640x600 客户区，浅色卡片式）：
+// 布局（640x520 客户区，浅色卡片式紧凑布局）：
 //
-//	T+  TyporaPlus                              [本地运行 · 零依赖]
+//	T+  TyporaPlus
 //	    安装位置
 //	    ┌ 圆角输入框（无边框 EDIT） ──────────────┐ [ 浏览… ]
 //	    └───────────────────────────────────────┘
@@ -17,7 +17,6 @@ package main
 //	    ┌ 运行日志                          复制  清空 ┐
 //	    │ 欢迎使用 TyporaPlus…                        │
 //	    └─────────────────────────────────────────────┘
-//	        机器码与邮箱自动处理 · 默认临时备份成功后清理，勾选才保留 .bak
 
 import (
 	"fmt"
@@ -44,9 +43,7 @@ const (
 	idcTutorial   = 1007
 	idcBrowse     = 1008
 	idcKeepBackup = 1009
-	idcHint       = 1091
 	idcTitle      = 1092
-	idcSubtitle   = 1093
 	idcLogSection = 1094
 	idcCopyLog    = 1010
 	idcClearLog   = 1011
@@ -97,7 +94,7 @@ func RunGUI() error {
 }
 
 func setupGUI() error {
-	app, err := ui.NewApp("TyporaToolMainWnd", "TyporaPlus", 640, 600, guiHandler)
+	app, err := ui.NewApp("TyporaToolMainWnd", "TyporaPlus", 640, 520, guiHandler)
 	if err != nil {
 		return err
 	}
@@ -110,94 +107,82 @@ func setupGUI() error {
 
 	// ── 背景自绘：卡片、输入框外框、分隔线与品牌元素 ──────────
 	app.SetBackdrop([]ui.Shape{
-		{X: 28, Y: 24, W: 44, H: 44, Radius: 12, Fill: ui.ColorAccent},
-		{X: 500, Y: 34, W: 116, H: 26, Radius: 13, Fill: ui.ColorAccentSoft},
-		{X: 24, Y: 100, W: 592, H: 114, Radius: 16, Fill: ui.ColorCard, Border: ui.ColorBorder, Shadow: true},
-		{X: 44, Y: 142, W: 452, H: 48, Radius: 10, Fill: ui.ColorCard, Border: ui.ColorInputBorder},
-		{X: 24, Y: 226, W: 592, H: 64, Radius: 16, Fill: ui.ColorCard, Border: ui.ColorBorder, Shadow: true},
-		{X: 44, Y: 252, W: 10, H: 10, Radius: 5, Fill: ui.ColorAccent},
-		{X: 24, Y: 400, W: 592, H: 164, Radius: 16, Fill: ui.ColorCard, Border: ui.ColorBorder, Shadow: true},
-		{X: 44, Y: 438, W: 552, H: 1, Fill: ui.ColorSeparator},
+		{X: 24, Y: 18, W: 40, H: 40, Radius: 11, Fill: ui.ColorAccent},
+		{X: 24, Y: 74, W: 592, H: 100, Radius: 16, Fill: ui.ColorCard, Border: ui.ColorBorder, Shadow: true},
+		{X: 44, Y: 110, W: 452, H: 44, Radius: 10, Fill: ui.ColorCard, Border: ui.ColorInputBorder},
+		{X: 24, Y: 184, W: 592, H: 56, Radius: 16, Fill: ui.ColorCard, Border: ui.ColorBorder, Shadow: true},
+		{X: 44, Y: 207, W: 10, H: 10, Radius: 5, Fill: ui.ColorAccent},
+		{X: 24, Y: 340, W: 592, H: 156, Radius: 16, Fill: ui.ColorCard, Border: ui.ColorBorder, Shadow: true},
+		{X: 44, Y: 384, W: 552, H: 1, Fill: ui.ColorSeparator},
 	}, []ui.BackdropText{
-		{Text: "T+", X: 28, Y: 24, W: 44, H: 44, Px: 18, Bold: true, Color: ui.ColorOnAccent, Align: ui.AlignCenter},
-		{Text: "本地运行 · 零依赖", X: 500, Y: 34, W: 116, H: 26, Px: 11, Color: ui.ColorAccent, Align: ui.AlignCenter},
+		{Text: "T+", X: 24, Y: 18, W: 40, H: 40, Px: 17, Bold: true, Color: ui.ColorOnAccent, Align: ui.AlignCenter},
 	})
 
 	// ── 顶部品牌区 ──────────────────────────────────────────
-	ctl("STATIC", ui.StyleLabel, 86, 20, 380, 30, idcTitle)
+	ctl("STATIC", ui.StyleLabel, 78, 20, 380, 36, idcTitle)
 	app.SetText(idcTitle, "TyporaPlus")
 	app.SetFontSize(idcTitle, 22, true)
-	ctl("STATIC", ui.StyleLabel, 86, 52, 380, 18, idcSubtitle)
-	app.SetText(idcSubtitle, "Typora 本地补丁工具")
-	app.SetMutedText(idcSubtitle)
-	app.SetFontSize(idcSubtitle, 12, false)
 
 	// ── 安装位置 ────────────────────────────────────────────
-	ctl("STATIC", ui.StyleLabel, 44, 112, 400, 18, idcPathLabel)
+	ctl("STATIC", ui.StyleLabel, 44, 86, 400, 18, idcPathLabel)
 	app.SetText(idcPathLabel, "安装位置")
 	app.SetMutedText(idcPathLabel)
 	app.SetFontSize(idcPathLabel, 12, true)
 	app.SetPanel(idcPathLabel)
-	ctl("EDIT", ui.StyleInput, 58, 154, 424, 24, idcPathCombo)
+	ctl("EDIT", ui.StyleInput, 58, 120, 424, 24, idcPathCombo)
 	app.SetFontSize(idcPathCombo, 14, false)
 	app.SetMargins(idcPathCombo, 0, 0)
 	app.SetPanel(idcPathCombo)
-	ctl("BUTTON", ui.StyleOwnerButton, 508, 142, 88, 48, idcBrowse)
+	ctl("BUTTON", ui.StyleOwnerButton, 508, 110, 88, 44, idcBrowse)
 	app.SetText(idcBrowse, "浏览…")
 	app.SetFontSize(idcBrowse, 13, false)
 	app.SetPanel(idcBrowse)
 
 	// ── 状态行 ──────────────────────────────────────────────
-	ctl("STATIC", ui.StyleLabel, 60, 244, 536, 28, idcStateLabel)
+	ctl("STATIC", ui.StyleLabel, 60, 198, 536, 28, idcStateLabel)
 	app.SetFontSize(idcStateLabel, 14, true)
 	app.SetPanel(idcStateLabel)
 
 	// ── 操作按钮 ────────────────────────────────────────────
-	ctl("BUTTON", ui.StyleOwnerButton, 24, 304, 200, 46, idcActivate)
+	ctl("BUTTON", ui.StyleOwnerButton, 24, 252, 200, 44, idcActivate)
 	app.SetText(idcActivate, "一键激活")
 	app.SetPrimaryButton(idcActivate)
 	app.SetFontSize(idcActivate, 14, true)
-	ctl("BUTTON", ui.StyleOwnerButton, 236, 304, 124, 46, idcRollback)
+	ctl("BUTTON", ui.StyleOwnerButton, 236, 252, 124, 44, idcRollback)
 	app.SetText(idcRollback, "回滚还原")
 	app.SetFontSize(idcRollback, 13, false)
-	ctl("BUTTON", ui.StyleOwnerButton, 372, 304, 112, 46, idcStatus)
+	ctl("BUTTON", ui.StyleOwnerButton, 372, 252, 112, 44, idcStatus)
 	app.SetText(idcStatus, "刷新状态")
 	app.SetFontSize(idcStatus, 13, false)
-	ctl("BUTTON", ui.StyleOwnerButton, 496, 304, 120, 46, idcTutorial)
+	ctl("BUTTON", ui.StyleOwnerButton, 496, 252, 120, 44, idcTutorial)
 	app.SetText(idcTutorial, "使用教程")
 	app.SetFontSize(idcTutorial, 13, false)
 
 	// ── 备份选项（默认不勾：临时备份，成功后清理）────────────
-	app.CheckBox(ui.S(24), ui.S(362), ui.S(592), ui.S(24), idcKeepBackup)
+	app.CheckBox(ui.S(24), ui.S(306), ui.S(592), ui.S(24), idcKeepBackup)
 	app.SetText(idcKeepBackup, "保留回滚备份（生成 Typora.exe.bak / app.asar.bak）")
 	app.SetFontSize(idcKeepBackup, 13, false)
 
 	// ── 日志区 ──────────────────────────────────────────────
-	ctl("STATIC", ui.StyleLabel, 44, 410, 200, 20, idcLogSection)
+	ctl("STATIC", ui.StyleLabel, 44, 350, 200, 20, idcLogSection)
 	app.SetText(idcLogSection, "运行日志")
 	app.SetMutedText(idcLogSection)
 	app.SetFontSize(idcLogSection, 12, true)
 	app.SetPanel(idcLogSection)
-	ctl("BUTTON", ui.StyleOwnerButton, 500, 406, 44, 28, idcCopyLog)
+	ctl("BUTTON", ui.StyleOwnerButton, 500, 346, 44, 28, idcCopyLog)
 	app.SetText(idcCopyLog, "复制")
 	app.SetButtonVariant(idcCopyLog, ui.ButtonGhost)
 	app.SetFontSize(idcCopyLog, 12, false)
 	app.SetPanel(idcCopyLog)
-	ctl("BUTTON", ui.StyleOwnerButton, 552, 406, 44, 28, idcClearLog)
+	ctl("BUTTON", ui.StyleOwnerButton, 552, 346, 44, 28, idcClearLog)
 	app.SetText(idcClearLog, "清空")
 	app.SetButtonVariant(idcClearLog, ui.ButtonGhost)
 	app.SetFontSize(idcClearLog, 12, false)
 	app.SetPanel(idcClearLog)
-	ctl("EDIT", ui.StyleLogPlain, 44, 444, 552, 108, idcLog)
+	ctl("EDIT", ui.StyleLogPlain, 44, 390, 552, 94, idcLog)
 	app.SetFontSize(idcLog, 13, false)
 	app.SetPanel(idcLog)
 	app.SetTextPadding(idcLog, 0, 4, 0, 4)
-
-	// ── 底部提示 ────────────────────────────────────────────
-	ctl("STATIC", ui.StyleLabelCenter, 24, 574, 592, 18, idcHint)
-	app.SetText(idcHint, "机器码与邮箱自动处理 · 默认临时备份成功后清理，勾选才保留 .bak")
-	app.SetMutedText(idcHint)
-	app.SetFontSize(idcHint, 11, false)
 
 	app.Show()
 

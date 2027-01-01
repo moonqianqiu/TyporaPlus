@@ -45,9 +45,6 @@ const (
 	esReadOnly    = 0x0800
 	esWantRet     = 0x1000
 
-	cbsDropdown = 0x0002
-	cbsAutoH    = 0x0040
-
 	wmSetText     = 0x000C
 	wmPaint       = 0x000F
 	wmEraseBkgnd  = 0x0014
@@ -76,7 +73,6 @@ const (
 	gmemMove  = 0x0002
 
 	dtCenter     = 0x0001
-	dtRight      = 0x0002
 	dtVCenter    = 0x0004
 	dtSingleLine = 0x0020
 
@@ -99,21 +95,12 @@ const (
 	ColorAccent         uintptr = 0x00EB6325 // #2563EB 强调色
 	ColorAccentPressed  uintptr = 0x00D84E1D // #1D4ED8 强调按下
 	ColorAccentDisabled uintptr = 0x00F5C1A9 // #A9C1F5 强调禁用
-	ColorAccentSoft     uintptr = 0x00FFF1E6 // #E6F1FF 强调浅底
 	ColorOnAccent       uintptr = 0x00FFFFFF // #FFFFFF 强调文字
 	ColorSoft           uintptr = 0x00F7F2EE // #EEF2F7 次级按钮
 	ColorSoftPressed    uintptr = 0x00F0E8E2 // #E2E8F0 次级按下
 	ColorSoftDisabled   uintptr = 0x00F9F5F1 // #F1F5F9 次级禁用
 	ColorShadow         uintptr = 0x00F3EBE6 // #E6EBF3 卡片阴影
 	ColorSeparator      uintptr = 0x00F7F2EE // #EEF2F7 分隔线
-)
-
-const (
-	colorBg     = ColorBg
-	colorPanel  = ColorCard
-	colorText   = ColorText
-	colorBorder = ColorBorder
-	colorAccent = ColorAccent
 )
 
 var (
@@ -124,8 +111,8 @@ var (
 
 func initPalette() {
 	paletteOnce.Do(func() {
-		bgBrush, _, _ = pCreateSolidBrush.Call(colorBg)
-		panelBrush, _, _ = pCreateSolidBrush.Call(colorPanel)
+		bgBrush, _, _ = pCreateSolidBrush.Call(ColorBg)
+		panelBrush, _, _ = pCreateSolidBrush.Call(ColorCard)
 	})
 }
 
@@ -334,7 +321,6 @@ type BackdropText struct {
 const (
 	AlignLeft   uint32 = dtVCenter | dtSingleLine
 	AlignCenter uint32 = dtCenter | dtVCenter | dtSingleLine
-	AlignRight  uint32 = dtRight | dtVCenter | dtSingleLine
 )
 
 func w16(s string) *uint16 {
@@ -574,9 +560,9 @@ func (a *App) intercept(msg uint32, wp uintptr, lp unsafe.Pointer) (uintptr, boo
 		return a.ctlColor(syscall.Handle(wp), syscall.Handle(lp)), true
 	case wmCtlColorBtn:
 		// 自绘按钮/复选框背景：卡片内的控件用白底，其余与窗口背景一致
-		bg, br := colorBg, bgBrush
+		bg, br := ColorBg, bgBrush
 		if a.panels[syscall.Handle(lp)] {
-			bg, br = colorPanel, panelBrush
+			bg, br = ColorCard, panelBrush
 		}
 		pSetBkColor.Call(wp, bg)
 		return br, true
@@ -586,11 +572,11 @@ func (a *App) intercept(msg uint32, wp uintptr, lp unsafe.Pointer) (uintptr, boo
 
 // ctlColor 为标签/按钮/只读编辑框设置背景与文字色，返回背景画刷。
 func (a *App) ctlColor(hdc, hwnd syscall.Handle) uintptr {
-	bg, br := colorBg, bgBrush
+	bg, br := ColorBg, bgBrush
 	if a.panels[hwnd] {
-		bg, br = colorPanel, panelBrush
+		bg, br = ColorCard, panelBrush
 	}
-	fg := colorText
+	fg := ColorText
 	if c, ok := a.textColors[hwnd]; ok {
 		fg = c
 	}
@@ -827,7 +813,7 @@ func drawOwnerCheckBox(dis *drawItemStruct, checked bool) {
 
 	textRect := r
 	textRect.Left = left + box + S(8)
-	fg := colorText
+	fg := ColorText
 	if disabled {
 		fg = ColorMuted
 	}
@@ -946,7 +932,7 @@ func (a *App) SetPanel(id uintptr) {
 	}
 }
 
-// SetMutedText 把标签文字设为次要灰色（底部提示等）。
+// SetMutedText 把标签文字设为次要灰色（分区标题等）。
 func (a *App) SetMutedText(id uintptr) {
 	if h := a.Get(id); h != 0 {
 		a.textColors[h] = ColorMuted
@@ -1199,12 +1185,8 @@ const (
 	// 按钮（BUTTON + BS_OWNERDRAW）：统一走本包自绘
 	StyleOwnerButton = 0x000B
 
-	// 分组框（BUTTON + BS_GROUPBOX）
-	StyleGroupBox = 0x0007 | wsGroup
-
-	// Label（STATIC，左对齐 / 居中）
-	StyleLabel       = 0
-	StyleLabelCenter = 0x0001
+	// Label（STATIC，单行文字垂直居中）
+	StyleLabel = 0x0200
 
 	// 单行路径输入框（无边框 EDIT，圆角外框由背景自绘）
 	StyleInput = esAutoHScroll
@@ -1212,9 +1194,4 @@ const (
 	// 多行只读日志（EDIT，保留边框 / 无边框且无经典滚动条）
 	StyleLogEdit  = wsVScroll | esMulti | esAutoV | esReadOnly | esWantRet | wsBorder
 	StyleLogPlain = esMulti | esAutoV | esReadOnly | esWantRet
-
-	// 下拉框（COMBOBOX）
-	StyleCombo = wsVScroll | cbsDropdown | cbsAutoH
 )
-
-const wsGroup = 0x00020000
