@@ -76,7 +76,7 @@ MFp      = "<本机真实 fingerprint>"      ← 注入代码运行时写入的�
 | 机制 | 作用 |
 |---|---|
 | `fs` / `fs.promises` Hook | **窄重定向**：只把 `resources\app\launch.dist.js` 的读取重定向到同目录 `launch.dist.orig.js`，让完整性校验仍读到未修改的原始入口；不再复制整个 app 目录到 `app.bak\` |
-| `crypto.publicDecrypt` / `privateDecrypt` Hook | 不真验签，返回本地构造的授权实体（`deviceId`、`fingerprint`、`email`、`license: "Cracked_By_DreamNya"`、`version`、`date`、`type: "DreamNya"`） |
+| `crypto.publicDecrypt` / `privateDecrypt` Hook | 不真验签，返回本地构造的授权实体（`deviceId`、`fingerprint`、`email`、`license: "May your code always compile and your tests pass."`、`version`、`date`、`type: "Blessing"`） |
 | `net.request` / `protocol.handle` / `net.fetch` 拦截 | 对 `api/client/activate`、`api/client/renew` 请求返回伪成功响应 |
 | 自动更新拦截 `isUpdateUrl()` | 拦掉 `typora.io` / `typoraio.cn` 域下 `/releases/`、`downloads.typoraio`、`download.typora`、`typora-update` 的 4 个网络出口（`globalThis.fetch`、`electron.net.request`、`electron.protocol.handle("https")`、`electron.net.fetch`），命中返回 204 |
 | `2nd` 定时器屏蔽 `__hookSetTimeout` | 拦截启动 120 秒内注册的、延迟落在 520000~545000ms 的第一个定时器（Typora 约 530 秒后的概率性二次校验，约 20% 概率无条件吊销授权），返回永不触发的假 timer；只拦一次 |
@@ -129,10 +129,10 @@ typoraGO/src/
 
 ### 2.4 图形界面（Win32 自绘）
 
-- 布局：640×600（96 DPI 基准），Per-Monitor V2 DPI 感知（清单 + 运行时 `SetProcessDpiAwarenessContext` 双保险）；
-- 所有按钮走 owner-draw 自绘（`ui.StyleOwnerButton`）：强调按钮（一键激活）主色实心 `#2563EB`、次要按钮白底描边 `#CBD5E1`，含按下 / 禁用态配色，圆角 8px；
-- 窗口、标签、分组框统一浅色背景 `#F3F4F6`，日志区与教程正文白底 `#FFFFFF`（`WM_CTLCOLORSTATIC` / `WM_CTLCOLOREDIT` / `WM_CTLCOLORBTN`），底部提示文字为次要灰色；
-- 操作按钮下方为复选框「保留回滚备份（生成 Typora.exe.bak / app.asar.bak）」，默认不勾；动作执行期间该复选框与按钮、路径框一起禁用，结束后恢复；
+- 布局：主窗口 640×520、使用教程窗口 760×640（96 DPI 基准），Per-Monitor V2 DPI 感知（清单 + 运行时 `SetProcessDpiAwarenessContext` 双保险）；
+- 所有按钮走 owner-draw 自绘（`ui.StyleOwnerButton`）：强调按钮（一键激活）主色实心 `#2563EB`，次要按钮浅灰底 `#EEF2F7`（按下 `#E2E8F0`、禁用 `#F1F5F9`），「复制」「清空」为白底透明按钮，含按下 / 禁用态配色，圆角 10px；
+- 背景与卡片通过 `SetBackdrop` 自绘：窗口背景 `#F2F5FA`，卡片白底 `#FFFFFF`、`#E2E8F0` 描边与阴影，正文 `#0F172A`、次要文字 `#64748B`；卡片内标签与日志区经 `SetPanel` 使用白底（`WM_CTLCOLORSTATIC` / `WM_CTLCOLOREDIT` / `WM_CTLCOLORBTN`）；日志区使用多行只读 `EDIT`（`ui.StyleLogPlain`，含 `WS_VSCROLL`），内容上下内边距 2px，标题行与正文紧贴分隔线；
+- 操作按钮下方为复选框「保留回滚备份」，默认不勾；动作执行期间该复选框与按钮、路径框一起禁用，结束后恢复；
 - 单实例锁（命名互斥体 `Local\TyporaTool.SingleInstance`）：重复双击只把已有窗口唤到前台；
 - 窗口类按基类名只注册一次并复用，所有窗口共用一个 WndProc 回调按 HWND 分派到对应 `App`；窗口销毁时清理实例映射与字体句柄。执行动作或刷新状态期间统一禁用操作控件，状态刷新完成后恢复；
-- 教程窗口在独立线程创建（窗口与其消息循环必须同一 OS 线程），关闭时结束对应消息循环。
+- 使用教程窗口在独立线程创建（窗口与其消息循环必须同一 OS 线程），关闭时结束对应消息循环；界面同样用 `SetBackdrop` 自绘两列六张圆角卡片、品牌 Logo、标题强调条与步骤圆标，标题/正文全部为 `STATIC` 标签（单行 `ui.StyleLabel` 垂直居中，多行段落 `ui.StyleParagraph` 左对齐自动换行），不再使用多行 `EDIT`。

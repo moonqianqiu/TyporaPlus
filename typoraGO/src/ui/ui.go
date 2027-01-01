@@ -31,7 +31,6 @@ const (
 	wsChild   = 0x40000000
 	wsVisible = 0x10000000
 	wsVScroll = 0x00200000
-	wsBorder  = 0x00800000
 	wsTabStop = 0x00010000
 	wsCaption = 0x00C00000
 	wsSysMenu = 0x00080000
@@ -1188,10 +1187,12 @@ const (
 	// Label（STATIC，单行文字垂直居中）
 	StyleLabel = 0x0200
 
+	// 多行段落（STATIC，左对齐自动换行，不垂直居中）
+	StyleParagraph = 0x0080 // SS_NOPREFIX
+
 	// 单行路径输入框（无边框 EDIT，圆角外框由背景自绘）
 	StyleInput = esAutoHScroll
 
-	// 多行只读日志（EDIT，保留边框 / 无边框且无经典滚动条）
-	StyleLogEdit  = wsVScroll | esMulti | esAutoV | esReadOnly | esWantRet | wsBorder
-	StyleLogPlain = esMulti | esAutoV | esReadOnly | esWantRet
+	// 多行只读日志（EDIT，无边框、带纵向滚动条）
+	StyleLogPlain = wsVScroll | esMulti | esAutoV | esReadOnly | esWantRet
 )

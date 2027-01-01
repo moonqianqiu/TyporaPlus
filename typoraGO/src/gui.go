@@ -8,14 +8,13 @@ package main
 // 布局（640x520 客户区，浅色卡片式紧凑布局）：
 //
 //	T+  TyporaPlus
-//	    安装位置
 //	    ┌ 圆角输入框（无边框 EDIT） ──────────────┐ [ 浏览… ]
 //	    └───────────────────────────────────────┘
 //	    ● 状态: 官方原版（未打补丁） · Typora 1.14.x
 //	    [ 一键激活 ] [ 回滚还原 ] [ 刷新状态 ] [ 使用教程 ]
-//	    ☐ 保留回滚备份（生成 Typora.exe.bak / app.asar.bak）
+//	    ☐ 保留回滚备份
 //	    ┌ 运行日志                          复制  清空 ┐
-//	    │ 欢迎使用 TyporaPlus…                        │
+//	    │ 就绪                                        │
 //	    └─────────────────────────────────────────────┘
 
 import (
@@ -33,7 +32,6 @@ import (
 
 // 控件 ID
 const (
-	idcPathLabel  = 1090
 	idcPathCombo  = 1001
 	idcStateLabel = 1002
 	idcActivate   = 1003
@@ -107,82 +105,77 @@ func setupGUI() error {
 
 	// ── 背景自绘：卡片、输入框外框、分隔线与品牌元素 ──────────
 	app.SetBackdrop([]ui.Shape{
-		{X: 24, Y: 18, W: 40, H: 40, Radius: 11, Fill: ui.ColorAccent},
-		{X: 24, Y: 74, W: 592, H: 100, Radius: 16, Fill: ui.ColorCard, Border: ui.ColorBorder, Shadow: true},
-		{X: 44, Y: 110, W: 452, H: 44, Radius: 10, Fill: ui.ColorCard, Border: ui.ColorInputBorder},
-		{X: 24, Y: 184, W: 592, H: 56, Radius: 16, Fill: ui.ColorCard, Border: ui.ColorBorder, Shadow: true},
-		{X: 44, Y: 207, W: 10, H: 10, Radius: 5, Fill: ui.ColorAccent},
-		{X: 24, Y: 340, W: 592, H: 156, Radius: 16, Fill: ui.ColorCard, Border: ui.ColorBorder, Shadow: true},
-		{X: 44, Y: 384, W: 552, H: 1, Fill: ui.ColorSeparator},
+		{X: 24, Y: 16, W: 36, H: 36, Radius: 10, Fill: ui.ColorAccent},
+		{X: 24, Y: 64, W: 592, H: 72, Radius: 16, Fill: ui.ColorCard, Border: ui.ColorBorder, Shadow: true},
+		{X: 40, Y: 80, W: 448, H: 40, Radius: 10, Fill: ui.ColorCard, Border: ui.ColorInputBorder},
+		{X: 24, Y: 144, W: 592, H: 42, Radius: 14, Fill: ui.ColorCard, Border: ui.ColorBorder, Shadow: true},
+		{X: 42, Y: 161, W: 8, H: 8, Radius: 4, Fill: ui.ColorAccent},
+		{X: 24, Y: 276, W: 592, H: 220, Radius: 16, Fill: ui.ColorCard, Border: ui.ColorBorder, Shadow: true},
+		{X: 40, Y: 308, W: 560, H: 1, Fill: ui.ColorSeparator},
 	}, []ui.BackdropText{
-		{Text: "T+", X: 24, Y: 18, W: 40, H: 40, Px: 17, Bold: true, Color: ui.ColorOnAccent, Align: ui.AlignCenter},
+		{Text: "T+", X: 24, Y: 16, W: 36, H: 36, Px: 16, Bold: true, Color: ui.ColorOnAccent, Align: ui.AlignCenter},
 	})
 
 	// ── 顶部品牌区 ──────────────────────────────────────────
-	ctl("STATIC", ui.StyleLabel, 78, 20, 380, 36, idcTitle)
+	ctl("STATIC", ui.StyleLabel, 70, 16, 380, 36, idcTitle)
 	app.SetText(idcTitle, "TyporaPlus")
 	app.SetFontSize(idcTitle, 22, true)
 
-	// ── 安装位置 ────────────────────────────────────────────
-	ctl("STATIC", ui.StyleLabel, 44, 86, 400, 18, idcPathLabel)
-	app.SetText(idcPathLabel, "安装位置")
-	app.SetMutedText(idcPathLabel)
-	app.SetFontSize(idcPathLabel, 12, true)
-	app.SetPanel(idcPathLabel)
-	ctl("EDIT", ui.StyleInput, 58, 120, 424, 24, idcPathCombo)
+	// ── 安装位置（标签直接由路径框与「浏览…」承担，少一行小字） ──
+	ctl("EDIT", ui.StyleInput, 54, 88, 420, 24, idcPathCombo)
 	app.SetFontSize(idcPathCombo, 14, false)
 	app.SetMargins(idcPathCombo, 0, 0)
 	app.SetPanel(idcPathCombo)
-	ctl("BUTTON", ui.StyleOwnerButton, 508, 110, 88, 44, idcBrowse)
+	ctl("BUTTON", ui.StyleOwnerButton, 500, 80, 100, 40, idcBrowse)
 	app.SetText(idcBrowse, "浏览…")
 	app.SetFontSize(idcBrowse, 13, false)
 	app.SetPanel(idcBrowse)
 
 	// ── 状态行 ──────────────────────────────────────────────
-	ctl("STATIC", ui.StyleLabel, 60, 198, 536, 28, idcStateLabel)
-	app.SetFontSize(idcStateLabel, 14, true)
+	ctl("STATIC", ui.StyleLabel, 58, 151, 540, 28, idcStateLabel)
+	app.SetFontSize(idcStateLabel, 13, true)
 	app.SetPanel(idcStateLabel)
 
 	// ── 操作按钮 ────────────────────────────────────────────
-	ctl("BUTTON", ui.StyleOwnerButton, 24, 252, 200, 44, idcActivate)
+	ctl("BUTTON", ui.StyleOwnerButton, 24, 198, 200, 40, idcActivate)
 	app.SetText(idcActivate, "一键激活")
 	app.SetPrimaryButton(idcActivate)
 	app.SetFontSize(idcActivate, 14, true)
-	ctl("BUTTON", ui.StyleOwnerButton, 236, 252, 124, 44, idcRollback)
+	ctl("BUTTON", ui.StyleOwnerButton, 236, 198, 124, 40, idcRollback)
 	app.SetText(idcRollback, "回滚还原")
 	app.SetFontSize(idcRollback, 13, false)
-	ctl("BUTTON", ui.StyleOwnerButton, 372, 252, 112, 44, idcStatus)
+	ctl("BUTTON", ui.StyleOwnerButton, 372, 198, 112, 40, idcStatus)
 	app.SetText(idcStatus, "刷新状态")
 	app.SetFontSize(idcStatus, 13, false)
-	ctl("BUTTON", ui.StyleOwnerButton, 496, 252, 120, 44, idcTutorial)
+	ctl("BUTTON", ui.StyleOwnerButton, 496, 198, 120, 40, idcTutorial)
 	app.SetText(idcTutorial, "使用教程")
 	app.SetFontSize(idcTutorial, 13, false)
 
 	// ── 备份选项（默认不勾：临时备份，成功后清理）────────────
-	app.CheckBox(ui.S(24), ui.S(306), ui.S(592), ui.S(24), idcKeepBackup)
-	app.SetText(idcKeepBackup, "保留回滚备份（生成 Typora.exe.bak / app.asar.bak）")
+	app.CheckBox(ui.S(24), ui.S(246), ui.S(592), ui.S(22), idcKeepBackup)
+	app.SetText(idcKeepBackup, "保留回滚备份")
 	app.SetFontSize(idcKeepBackup, 13, false)
 
 	// ── 日志区 ──────────────────────────────────────────────
-	ctl("STATIC", ui.StyleLabel, 44, 350, 200, 20, idcLogSection)
+	ctl("STATIC", ui.StyleLabel, 40, 282, 200, 20, idcLogSection)
 	app.SetText(idcLogSection, "运行日志")
 	app.SetMutedText(idcLogSection)
 	app.SetFontSize(idcLogSection, 12, true)
 	app.SetPanel(idcLogSection)
-	ctl("BUTTON", ui.StyleOwnerButton, 500, 346, 44, 28, idcCopyLog)
+	ctl("BUTTON", ui.StyleOwnerButton, 504, 280, 44, 24, idcCopyLog)
 	app.SetText(idcCopyLog, "复制")
 	app.SetButtonVariant(idcCopyLog, ui.ButtonGhost)
 	app.SetFontSize(idcCopyLog, 12, false)
 	app.SetPanel(idcCopyLog)
-	ctl("BUTTON", ui.StyleOwnerButton, 552, 346, 44, 28, idcClearLog)
+	ctl("BUTTON", ui.StyleOwnerButton, 556, 280, 44, 24, idcClearLog)
 	app.SetText(idcClearLog, "清空")
 	app.SetButtonVariant(idcClearLog, ui.ButtonGhost)
 	app.SetFontSize(idcClearLog, 12, false)
 	app.SetPanel(idcClearLog)
-	ctl("EDIT", ui.StyleLogPlain, 44, 390, 552, 94, idcLog)
+	ctl("EDIT", ui.StyleLogPlain, 40, 312, 560, 172, idcLog)
 	app.SetFontSize(idcLog, 13, false)
 	app.SetPanel(idcLog)
-	app.SetTextPadding(idcLog, 0, 4, 0, 4)
+	app.SetTextPadding(idcLog, 0, 2, 0, 2)
 
 	app.Show()
 
@@ -191,10 +184,7 @@ func setupGUI() error {
 		app.SetText(idcPathCombo, d)
 	}
 	refreshStateLabel()
-	app.AppendText(idcLog, "欢迎使用 TyporaPlus")
-	app.AppendText(idcLog, "点「一键激活」即可，机器码与邮箱自动处理。")
-	app.AppendText(idcLog, "默认不保留 .bak 备份；需要留档可勾选「保留回滚备份」。")
-	app.AppendText(idcLog, "")
+	app.AppendText(idcLog, "就绪")
 	return nil
 }
 
@@ -465,7 +455,7 @@ func showTutorial() {
 	go func() {
 		runtime.LockOSThread()
 		defer runtime.UnlockOSThread()
-		app, err := ui.NewApp("TyporaToolTutorialWnd", "使用教程 — TyporaPlus", 760, 660,
+		app, err := ui.NewApp("TyporaToolTutorialWnd", "使用教程 — TyporaPlus", 760, 640,
 			func(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) bool {
 				if msg == wmDestroy {
 					ui.PostQuit()
@@ -476,10 +466,106 @@ func showTutorial() {
 		if err != nil {
 			return
 		}
-		app.Control("EDIT", ui.StyleLogEdit, ui.S(12), ui.S(12), ui.S(722), ui.S(598), 2001)
-		app.SetPanel(2001)
-		// Win32 多行 EDIT 只认 \r\n，纯 \n 会被显示成一行，必须先转换
-		app.SetText(2001, toCRLF(tutorialText))
+
+		// ── 背景自绘：标题 Logo、六张卡片、分区强调条与步骤圆标 ──
+		app.SetBackdrop([]ui.Shape{
+			{X: 24, Y: 20, W: 44, H: 44, Radius: 12, Fill: ui.ColorAccent},
+
+			{X: 24, Y: 86, W: 344, H: 196, Radius: 16, Fill: ui.ColorCard, Border: ui.ColorBorder, Shadow: true},
+			{X: 24, Y: 298, W: 344, H: 228, Radius: 16, Fill: ui.ColorCard, Border: ui.ColorBorder, Shadow: true},
+			{X: 24, Y: 542, W: 344, H: 78, Radius: 16, Fill: ui.ColorCard, Border: ui.ColorBorder, Shadow: true},
+
+			{X: 392, Y: 86, W: 344, H: 196, Radius: 16, Fill: ui.ColorCard, Border: ui.ColorBorder, Shadow: true},
+			{X: 392, Y: 298, W: 344, H: 190, Radius: 16, Fill: ui.ColorCard, Border: ui.ColorBorder, Shadow: true},
+			{X: 392, Y: 504, W: 344, H: 116, Radius: 16, Fill: ui.ColorCard, Border: ui.ColorBorder, Shadow: true},
+
+			{X: 44, Y: 105, W: 4, H: 18, Radius: 2, Fill: ui.ColorAccent},
+			{X: 44, Y: 317, W: 4, H: 18, Radius: 2, Fill: ui.ColorAccent},
+			{X: 412, Y: 105, W: 4, H: 18, Radius: 2, Fill: ui.ColorAccent},
+			{X: 412, Y: 317, W: 4, H: 18, Radius: 2, Fill: ui.ColorAccent},
+			{X: 412, Y: 523, W: 4, H: 18, Radius: 2, Fill: ui.ColorAccent},
+
+			{X: 44, Y: 137, W: 26, H: 26, Radius: 13, Fill: ui.ColorAccent},
+			{X: 44, Y: 177, W: 26, H: 26, Radius: 13, Fill: ui.ColorAccent},
+			{X: 44, Y: 217, W: 26, H: 26, Radius: 13, Fill: ui.ColorAccent},
+		}, []ui.BackdropText{
+			{Text: "T+", X: 24, Y: 20, W: 44, H: 44, Px: 18, Bold: true, Color: ui.ColorOnAccent, Align: ui.AlignCenter},
+			{Text: "1", X: 44, Y: 137, W: 26, H: 26, Px: 12, Bold: true, Color: ui.ColorOnAccent, Align: ui.AlignCenter},
+			{Text: "2", X: 44, Y: 177, W: 26, H: 26, Px: 12, Bold: true, Color: ui.ColorOnAccent, Align: ui.AlignCenter},
+			{Text: "3", X: 44, Y: 217, W: 26, H: 26, Px: 12, Bold: true, Color: ui.ColorOnAccent, Align: ui.AlignCenter},
+		})
+
+		nextID := uintptr(2100)
+		addText := func(style uintptr, x, y, w, h, px int32, bold bool, text string, muted, panel bool) {
+			id := nextID
+			nextID++
+			app.Control("STATIC", style, ui.S(x), ui.S(y), ui.S(w), ui.S(h), id)
+			app.SetFontSize(id, px, bold)
+			if muted {
+				app.SetMutedText(id)
+			}
+			if panel {
+				app.SetPanel(id)
+			}
+			app.SetText(id, text)
+		}
+		addLabel := func(x, y, w, h, px int32, bold bool, text string, muted, panel bool) {
+			addText(ui.StyleLabel, x, y, w, h, px, bold, text, muted, panel)
+		}
+		addPara := func(x, y, w, h, px int32, bold bool, text string, muted, panel bool) {
+			addText(ui.StyleParagraph, x, y, w, h, px, bold, toCRLF(text), muted, panel)
+		}
+
+		// ── 顶部标题 ──────────────────────────────────────────
+		addLabel(82, 18, 300, 32, 22, true, "使用教程", false, false)
+		addLabel(84, 51, 560, 20, 12, false, "TyporaPlus · 三步完成本地激活，机器码与邮箱自动处理", true, false)
+
+		// ── 左上：快速开始 ────────────────────────────────────
+		addLabel(56, 102, 260, 24, 15, true, "快速开始", false, true)
+		addLabel(82, 140, 264, 20, 13, true, "确认安装位置", false, true)
+		addLabel(82, 159, 264, 18, 12, false, "默认自动检测，也可点「浏览…」选择", true, true)
+		addLabel(82, 180, 264, 20, 13, true, "点击「一键激活」", false, true)
+		addLabel(82, 199, 264, 18, 12, false, "等待日志显示完成，Typora 会自动打开", true, true)
+		addLabel(82, 220, 264, 20, 13, true, "完成并自动打开 Typora", false, true)
+		addLabel(82, 239, 264, 18, 12, false, "机器码与邮箱自动处理，无需填写", true, true)
+
+		// ── 左下：备份与回滚 ──────────────────────────────────
+		addLabel(56, 314, 260, 24, 15, true, "备份与回滚", false, true)
+		addLabel(44, 348, 304, 20, 13, true, "默认模式（不勾选）", false, true)
+		addPara(44, 368, 304, 38, 12, false,
+			"临时备份 exe，成功后清理，不生成 .bak。\n原 app.asar 留在 resources\\app\\app.asar.orig。", true, true)
+		addLabel(44, 414, 304, 20, 13, true, "保留回滚备份（勾选）", false, true)
+		addPara(44, 434, 304, 38, 12, false,
+			"安装目录保留 Typora.exe.bak 与 app.asar.bak。\n两种模式都可点「回滚还原」恢复官方原版。", true, true)
+		addLabel(44, 486, 304, 20, 12, false, "首次激活会自动清理旧试用数据。", true, true)
+
+		// ── 左下角：轻量便携说明 ──────────────────────────────
+		addLabel(44, 552, 300, 20, 13, true, "轻量便携", false, true)
+		addPara(44, 574, 304, 34, 12, false,
+			"不写工具配置与日志。\n安装目录与授权注册表可用「回滚还原」恢复。", true, true)
+
+		// ── 右上：机器码与邮箱 ────────────────────────────────
+		addLabel(424, 102, 260, 24, 15, true, "机器码与邮箱", false, true)
+		addLabel(412, 138, 304, 20, 13, true, "机器码", false, true)
+		addPara(412, 158, 304, 38, 12, false,
+			"无需填写，自动生成并在运行时校准本机指纹。\n仅需指定时用 --machine，或在 --cli 菜单修改。", true, true)
+		addLabel(412, 202, 304, 20, 13, true, "邮箱", false, true)
+		addPara(412, 222, 304, 38, 12, false,
+			"仅影响界面显示，不会真的发送邮件。\n自定义用 --email，或 --cli 菜单修改。", true, true)
+
+		// ── 右中：安装位置 ────────────────────────────────────
+		addLabel(424, 314, 260, 24, 15, true, "安装位置", false, true)
+		addPara(412, 348, 304, 38, 12, false,
+			"选 Typora.exe 所在根文件夹；默认自动检测\n（注册表 App Paths → 常见安装位置）。", true, true)
+		addPara(412, 388, 304, 58, 12, false,
+			"√  D:\\Apps\\Typora  （正解）\n×  D:\\Apps\\Typora\\Typora.exe  （选到文件）\n×  D:\\Apps\\Typora\\resources  （选深一层）", false, true)
+		addLabel(412, 452, 304, 20, 12, false, "选错层会自动纠正；非常规目录请点「浏览…」。", true, true)
+
+		// ── 右下：常见问题 ────────────────────────────────────
+		addLabel(424, 520, 260, 24, 15, true, "常见问题", false, true)
+		addPara(412, 548, 304, 58, 12, false,
+			"• 仍显示试用？重启 Typora，或回滚后重新激活。\n• 升级 Typora？先回滚 → 安装新版 → 再激活。\n• 杀软误报？未签名程序的常见提示，加入白名单。", true, true)
+
 		app.Show()
 		app.Run()
 	}()
@@ -487,88 +573,3 @@ func showTutorial() {
 
 // toCRLF 把 LF 转成 CRLF（Win32 控件换行要求）。
 func toCRLF(s string) string { return strings.ReplaceAll(s, "\n", "\r\n") }
-
-const tutorialText = `【一键激活 · 三步走】
-
-  1. 点主窗口的「一键激活」按钮
-  2. 等 10~30 秒（进度会显示在日志区）
-  3. 看到「激活完成」即可，Typora 会自动打开
-
-  机器码和邮箱都不用填 —— 工具会自动处理：
-  · 机器码：工具按你本机信息自动生成，激活时自动校准到本机真实指纹
-  · 邮箱：自动生成一个展示用邮箱（只影响激活页面显示什么邮箱，收不到邮件）
-
-──────────────────────────────────────────────
-
-【机器码是什么？去哪找？】
-
-  机器码是 Typora 根据你的电脑硬件生成的一段编号，官方用它来签发许可证。
-
-  位置：打开 Typora → 菜单「帮助」→「我的许可证」→ 点「离线激活」
-  就能看到一串很长的字符（Base64 样子，可能带 + / = 号）。
-
-  ※ 本工具不需要你手动粘贴它 —— 只有当你想用「某个特定机器码」时才需要：
-    在命令行用 --machine 参数传入，或在控制台菜单（--cli）里选 3 手动填。
-
-──────────────────────────────────────────────
-
-【邮箱怎么写？】
-
-  随便写。这个邮箱只是激活实体里的一个显示字段，Typora 不会真的发邮件过去。
-  工具自动生成 <你的用户名>@local.device；想自定义的话：
-  命令行 --email "you@example.com"，或控制台菜单（--cli）选 3。
-
-──────────────────────────────────────────────
-
-【安装路径怎么选？】
-
-  要选「装了 Typora 的那个根文件夹」—— 也就是里面能直接看到 Typora.exe 的那一层。
-
-    D:\Apps\Typora                 ✅ 正解（里面有 Typora.exe）
-    D:\Apps\Typora\Typora.exe      ⚠️ 选到文件了 → 会自动纠正成上一层
-    D:\Apps\Typora\resources       ⚠️ 选深了一层 → 会自动纠正
-    D:\Apps\Typora\resources\app   ⚠️ 更深 → 也会自动纠正（往上找三层）
-
-  一般不用你管：工具会先读注册表自己找到（官方安装包装的，装哪个盘都能找到）。
-  绿色版 / 免安装版 / 装在非常规目录时，点「浏览…」选择本次使用的目录（不写配置或缓存）。
-
-  自动检测顺序：注册表 App Paths（HKLM 再 HKCU）→ 常见安装位置；手选目录仅在本次运行内有效。
-
-──────────────────────────────────────────────
-
-【备份与回滚】
-
-  · 默认不勾「保留回滚备份」：
-    补丁期间在系统临时目录创建临时备份，补丁成功后自动清理；安装目录不产生 .bak 文件。
-    回滚依靠恢复 OnlyLoadAppFromAsar 保险丝并还原 app\app.asar.orig 完成。
-  · 勾选「保留回滚备份」：
-    在安装目录保留 Typora.exe.bak / app.asar.bak，适合想手动留一份原文件的场景。
-  · 无论是否保留 .bak，点「回滚还原」都会恢复官方原版文件并清理临时文件。
-
-──────────────────────────────────────────────
-
-【常见问题】
-
-  Q: 激活后 Typora 还是显示试用？
-  A: ① 关掉 Typora 重新打开（补丁在启动时生效）
-     ② 确认日志区没有红色报错
-     ③ 如果之前装过别的版本 Typora，可能有旧试用数据残留 ——
-        工具激活时会自动清理；还不行就先「回滚还原」再「一键激活」一次。
-
-  Q: 打开就弹「未激活」并且每次都弹？
-  A: 这是老版本 Typora 的试用残留（B 站反馈过的那个问题）。
-     点「回滚还原」，然后重新「一键激活」。
-
-  Q: 要升级 Typora 官方新版本？
-  A: 本补丁已拦截自动更新。想手动升级：先「回滚还原」→ 安装新版 → 再「一键激活」。
-
-  Q: 被杀毒软件拦截？
-  A: 未签名 exe 的常见误报，把本工具加入白名单即可。
-
-  Q: 想恢复原版？
-  A: 点「回滚还原」，所有改动与备份文件都会自动还原并清理干净。
-
-──────────────────────────────────────────────
-
-  仅供学习与个人研究使用，请支持正版 Typora。
-`

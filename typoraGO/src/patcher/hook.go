@@ -23,10 +23,10 @@ func entityJSON(e Entity) string {
 		DeviceID:    e.DeviceID,
 		Fingerprint: e.Fingerprint,
 		Email:       e.Email,
-		License:     "Cracked_By_DreamNya",
+		License:     "May your code always compile and your tests pass.",
 		Version:     e.Version,
 		Date:        e.Date,
-		Type:        "DreamNya",
+		Type:        "Blessing",
 	})
 	// JS 的 JSON.stringify 不转义 < > &，Go 默认会转义，还原回来
 	s := string(b)
