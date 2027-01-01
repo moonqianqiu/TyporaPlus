@@ -1,0 +1,73 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      # 先关闭 autocrlf，避免 Windows 检出 CRLF 导致 gofmt 误报
+      - name: Disable CRLF conversion
+        run: git config --global core.autocrlf false
+
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: false
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+
+      - name: Check gofmt
+        working-directory: typoraGO
+        run: |
+          $files = Get-ChildItem -Recurse -Filter *.go -File | ForEach-Object { $_.FullName }
+          $out = & gofmt -l @files
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($out) {
+            $out | ForEach-Object { Write-Error "未格式化: $_" }
+            exit 1
+          }
+
+      - name: Go vet
+        working-directory: typoraGO
+        run: go vet ./...
+
+      - name: Go build
+        working-directory: typoraGO
+        run: go build -buildvcs=false -trimpath -ldflags '-s -w -H=windowsgui' -o typoratool.exe ./src
+
+      - name: Check PowerShell syntax
+        run: |
+          $tokens = $null
+          $errors = $null
+          $ast = [System.Management.Automation.Language.Parser]::ParseFile(
+            (Resolve-Path 'tools/check-release.ps1').Path,
+            [ref]$tokens,
+            [ref]$errors
+          )
+          if ($errors.Count -gt 0) {
+            $errors | ForEach-Object { Write-Error "$($_.Extent.StartLineNumber): $($_.Message)" }
+            exit 1
+          }
+
+      - name: Check Python syntax
+        run: |
+          python -c "import ast, pathlib; ast.parse(pathlib.Path('typoraGO/tools/make_icon.py').read_text(encoding='utf-8'))"
