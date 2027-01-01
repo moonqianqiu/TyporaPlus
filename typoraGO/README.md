@@ -1,6 +1,6 @@
-# typoratool — Typora 激活工具（Go 版）
+# typoratool — TyporaPlus
 
-Windows 平台的 Typora 本地激活工具：**单文件 exe、零第三方依赖、不装 Node 也能跑**。
+Windows 平台的 Typora 本地补丁工具（TyporaPlus 的 Go 实现）：**单文件 exe、零第三方依赖、不装 Node 也能跑**。
 默认是**图形界面**（原生 Win32，纯 syscall 实现，按钮为 owner-draw 自绘）；控制台菜单用 `--cli`。
 
 ## 使用（真·一键）

@@ -80,7 +80,7 @@ func run() int {
 				console.Fail(err.Error())
 				console.Pause()
 			} else {
-				ui.MessageBox("Typora 激活工具", err.Error()+"\n\n请右键本程序选择「以管理员身份运行」。", mbIconWarning)
+				ui.MessageBox("TyporaPlus", err.Error()+"\n\n请右键本程序选择「以管理员身份运行」。", mbIconWarning)
 			}
 			return 1
 		}
@@ -157,7 +157,7 @@ func attachConsole() {
 }
 
 func usage() {
-	fmt.Println("Typora 激活工具（Go 版）")
+	fmt.Println("TyporaPlus")
 	fmt.Println()
 	fmt.Println("  typoratool.exe                         交互菜单")
 	fmt.Println("  typoratool.exe --status                查看状态")

@@ -5,18 +5,20 @@ package main
 // 图形界面（业务层）：双击 exe 默认入口；控制台菜单加 --cli。
 // Win32 原语全部封装在 ui 包，本文件只做布局与业务接线。
 //
-// 布局（640x600）：
+// 布局（640x600 客户区）：
 //
-//	┌ 安装位置 ─────────────────────────────┐
-//	│ Typora 路径 [____________________] [浏览…] │
-//	└────────────────────────────────────────┘
+//	TyporaPlus
+//	Typora 本地补丁工具
+//	安装位置
+//	[ 路径输入框______________________ ] [ 浏览… ]
 //	状态: 官方原版（未打补丁） · Typora 1.14.10
-//	[ 一键激活 ]  [ 回滚还原 ]  [ 刷新状态 ]  [ 使用教程 ]
-//	☐ 保留回滚备份（生成 Typora.exe.bak / app.asar.bak）
-//	┌──────────── 运行日志（只读）────────────┐
-//	│ · 自动检测到 Typora…                    │
-//	└────────────────────────────────────────┘
-//	机器码与邮箱自动处理；默认不保留备份，勾选才生成 .bak
+//	[ 一键激活 ] [ 回滚还原 ]     [ 刷新状态 ] [ 使用教程 ]
+//	☑ 保留回滚备份（生成 Typora.exe.bak / app.asar.bak）
+//	运行日志
+//	┌──────────────────────────────────────────┐
+//	│ 欢迎使用 TyporaPlus…                     │
+//	└──────────────────────────────────────────┘
+//	机器码与邮箱自动处理；默认临时备份成功后清理，勾选才保留 .bak
 
 import (
 	"fmt"
@@ -44,6 +46,9 @@ const (
 	idcBrowse     = 1008
 	idcKeepBackup = 1009
 	idcHint       = 1091
+	idcTitle      = 1092
+	idcSubtitle   = 1093
+	idcLogSection = 1094
 )
 
 // 工作线程 → UI 线程的自定义消息
@@ -91,7 +96,7 @@ func RunGUI() error {
 }
 
 func setupGUI() error {
-	app, err := ui.NewApp("TyporaToolMainWnd", "Typora 激活工具  ·  Go 版", 640, 600, guiHandler)
+	app, err := ui.NewApp("TyporaToolMainWnd", "TyporaPlus", 640, 600, guiHandler)
 	if err != nil {
 		return err
 	}
@@ -102,43 +107,62 @@ func setupGUI() error {
 		app.Control(class, style, ui.S(x), ui.S(y), ui.S(w), ui.S(h), id)
 	}
 
-	// ── 路径区（分组框里放标签 + 可编辑路径框 + 浏览按钮）────────
-	ctl("BUTTON", ui.StyleGroupBox, 14, 12, 612, 60, 1089)
-	app.SetText(1089, " 安装位置 ")
-	ctl("STATIC", ui.StyleLabel, 30, 40, 92, 24, idcPathLabel)
-	app.SetText(idcPathLabel, "Typora 路径")
-	ctl("COMBOBOX", ui.StyleCombo, 126, 36, 392, 220, idcPathCombo)
-	ctl("BUTTON", ui.StyleOwnerButton, 526, 35, 88, 28, idcBrowse)
+	// ── 顶部品牌区 ──────────────────────────────────────────
+	ctl("STATIC", ui.StyleLabel, 24, 18, 592, 32, idcTitle)
+	app.SetText(idcTitle, "TyporaPlus")
+	app.SetFontSize(idcTitle, 22, true)
+	ctl("STATIC", ui.StyleLabel, 24, 50, 592, 20, idcSubtitle)
+	app.SetText(idcSubtitle, "Typora 本地补丁工具")
+	app.SetMutedText(idcSubtitle)
+	app.SetFontSize(idcSubtitle, 12, false)
+
+	// ── 安装位置 ────────────────────────────────────────────
+	ctl("STATIC", ui.StyleLabel, 24, 86, 592, 20, idcPathLabel)
+	app.SetText(idcPathLabel, "安装位置")
+	app.SetMutedText(idcPathLabel)
+	app.SetFontSize(idcPathLabel, 12, true)
+	ctl("EDIT", ui.StyleInput, 24, 110, 490, 36, idcPathCombo)
+	app.SetMargins(idcPathCombo, 10, 10)
+	ctl("BUTTON", ui.StyleOwnerButton, 524, 110, 92, 36, idcBrowse)
 	app.SetText(idcBrowse, "浏览…")
+	app.SetFontSize(idcBrowse, 13, false)
 
 	// ── 状态行 ──────────────────────────────────────────────
-	ctl("STATIC", ui.StyleLabel, 30, 84, 590, 24, idcStateLabel)
+	ctl("STATIC", ui.StyleLabel, 24, 158, 592, 22, idcStateLabel)
+	app.SetFontSize(idcStateLabel, 13, true)
 
-	// ── 操作按钮（等宽等高，留出手感）─────────────────────────
-	ctl("BUTTON", ui.StyleOwnerButton, 14, 114, 148, 42, idcActivate)
+	// ── 操作按钮 ────────────────────────────────────────────
+	ctl("BUTTON", ui.StyleOwnerButton, 24, 192, 196, 42, idcActivate)
 	app.SetText(idcActivate, "一键激活")
 	app.SetPrimaryButton(idcActivate)
-	ctl("BUTTON", ui.StyleOwnerButton, 172, 114, 140, 42, idcRollback)
+	app.SetFontSize(idcActivate, 14, true)
+	ctl("BUTTON", ui.StyleOwnerButton, 228, 192, 132, 42, idcRollback)
 	app.SetText(idcRollback, "回滚还原")
-	ctl("BUTTON", ui.StyleOwnerButton, 322, 114, 140, 42, idcStatus)
+	ctl("BUTTON", ui.StyleOwnerButton, 370, 192, 112, 42, idcStatus)
 	app.SetText(idcStatus, "刷新状态")
-	ctl("BUTTON", ui.StyleOwnerButton, 472, 114, 140, 42, idcTutorial)
+	ctl("BUTTON", ui.StyleOwnerButton, 492, 192, 124, 42, idcTutorial)
 	app.SetText(idcTutorial, "使用教程")
 
 	// ── 备份选项（默认不勾：临时备份，成功后清理）────────────
-	ctl("BUTTON", ui.StyleCheckBox, 30, 162, 560, 24, idcKeepBackup)
+	app.CheckBox(ui.S(24), ui.S(246), ui.S(592), ui.S(24), idcKeepBackup)
 	app.SetText(idcKeepBackup, "保留回滚备份（生成 Typora.exe.bak / app.asar.bak）")
+	app.SetFontSize(idcKeepBackup, 13, false)
 
 	// ── 日志区 ──────────────────────────────────────────────
-	ctl("BUTTON", ui.StyleGroupBox, 14, 194, 612, 350, 1088)
-	app.SetText(1088, " 运行日志 ")
-	ctl("EDIT", ui.StyleLogEdit, 28, 220, 584, 300, idcLog)
+	ctl("STATIC", ui.StyleLabel, 24, 284, 592, 20, idcLogSection)
+	app.SetText(idcLogSection, "运行日志")
+	app.SetMutedText(idcLogSection)
+	app.SetFontSize(idcLogSection, 12, true)
+	ctl("EDIT", ui.StyleLogEdit, 24, 308, 592, 228, idcLog)
+	app.SetFontSize(idcLog, 13, false)
 	app.SetPanel(idcLog)
+	app.SetTextPadding(idcLog, 12, 10, 12, 10)
 
 	// ── 底部提示 ────────────────────────────────────────────
-	ctl("STATIC", ui.StyleLabel, 30, 556, 590, 22, idcHint)
+	ctl("STATIC", ui.StyleLabel, 24, 552, 592, 20, idcHint)
 	app.SetText(idcHint, "机器码与邮箱自动处理；默认临时备份成功后清理，勾选才保留 .bak")
 	app.SetMutedText(idcHint)
+	app.SetFontSize(idcHint, 12, false)
 
 	app.Show()
 
@@ -147,7 +171,7 @@ func setupGUI() error {
 		app.SetText(idcPathCombo, d)
 	}
 	refreshStateLabel()
-	app.AppendText(idcLog, "欢迎使用 Typora 激活工具（Go 版）")
+	app.AppendText(idcLog, "欢迎使用 TyporaPlus")
 	app.AppendText(idcLog, "点「一键激活」即可，机器码与邮箱自动处理。")
 	app.AppendText(idcLog, "默认不保留 .bak 备份；需要留档可勾选「保留回滚备份」。")
 	app.AppendText(idcLog, "")
@@ -415,7 +439,7 @@ func showTutorial() {
 	go func() {
 		runtime.LockOSThread()
 		defer runtime.UnlockOSThread()
-		app, err := ui.NewApp("TyporaToolTutorialWnd", "使用教程 — 机器码怎么找 · 邮箱怎么写", 760, 660,
+		app, err := ui.NewApp("TyporaToolTutorialWnd", "使用教程 — TyporaPlus", 760, 660,
 			func(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) bool {
 				if msg == wmDestroy {
 					ui.PostQuit()

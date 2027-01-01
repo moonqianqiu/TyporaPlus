@@ -39,21 +39,28 @@ const (
 
 	wsOverlappedWindow = wsCaption | wsSysMenu | wsMinBox | 0x00030000 // + THICKFRAME
 
-	esMulti    = 0x0004
-	esAutoV    = 0x0040
-	esReadOnly = 0x0800
-	esWantRet  = 0x1000
+	esMulti       = 0x0004
+	esAutoV       = 0x0040
+	esAutoHScroll = 0x0080
+	esReadOnly    = 0x0800
+	esWantRet     = 0x1000
 
 	cbsDropdown = 0x0002
 	cbsAutoH    = 0x0040
 
-	wmSetText   = 0x000C
-	wmSetFont   = 0x0030
-	wmNcDestroy = 0x0082
-	emSetSel    = 0x00B1
-	emReplSel   = 0x00C2
-	wmDrawItem  = 0x002B
-	bmGetCheck  = 0x00F0
+	wmSetText     = 0x000C
+	wmSetFont     = 0x0030
+	wmNcDestroy   = 0x0082
+	wmCommand     = 0x0111
+	emSetSel      = 0x00B1
+	emSetRect     = 0x00B3
+	emReplSel     = 0x00C2
+	emSetMargins  = 0x00D3
+	ecLeftMargin  = 0x0001
+	ecRightMargin = 0x0002
+	wmDrawItem    = 0x002B
+	bmGetCheck    = 0x00F0
+	bnClicked     = 0
 
 	wmCtlColorEdit   = 0x0133
 	wmCtlColorBtn    = 0x0135
@@ -76,16 +83,16 @@ const (
 // ---- 调色板（COLORREF = 0x00BBGGRR）----
 
 const (
-	colorBg             uintptr = 0x00F6F4F3 // 窗口/标签背景 #F3F4F6
+	colorBg             uintptr = 0x00FAF7F5 // 窗口/标签背景 #F5F7FA
 	colorPanel          uintptr = 0x00FFFFFF // 日志区/输入区白底
-	colorText           uintptr = 0x0037291F // 正文 #1F2937
-	colorTextMuted      uintptr = 0x0080726B // 次要文字 #6B7280
-	colorBorder         uintptr = 0x00E1D5CB // 次要按钮描边 #CBD5E1
+	colorText           uintptr = 0x00271811 // 正文 #111827
+	colorTextMuted      uintptr = 0x008B7464 // 次要文字 #64748B
+	colorBorder         uintptr = 0x00E3DBD5 // 次要按钮/输入框描边 #D5DBE3
 	colorAccent         uintptr = 0x00EB6325 // 强调按钮底色 #2563EB
 	colorAccentPressed  uintptr = 0x00D84E1D // 强调按钮按下 #1D4ED8
-	colorAccentDisabled uintptr = 0x00CBB4A5 // 强调按钮禁用 #A5B4CB
+	colorAccentDisabled uintptr = 0x00F5C1A9 // 强调按钮禁用 #A9C1F5
 	colorOnAccent       uintptr = 0x00FFFFFF // 强调按钮文字
-	colorBtnPressedBg   uintptr = 0x00F0E8E2 // 次要按钮按下底色 #E2E8F0
+	colorBtnPressedBg   uintptr = 0x00F7F2EE // 次要按钮按下底色 #EEF2F7
 	colorBtnDisabledBg  uintptr = 0x00F9F5F1 // 次要按钮禁用底色 #F1F5F9
 )
 
@@ -141,6 +148,11 @@ var (
 	pMessageBeep      = user32.NewProc("MessageBeep")
 	pPostMessageW     = user32.NewProc("PostMessageW")
 	pMessageBoxW      = user32.NewProc("MessageBoxW")
+	pAdjustWindowRect = user32.NewProc("AdjustWindowRectEx")
+	pGetClientRect    = user32.NewProc("GetClientRect")
+	pInvalidateRect   = user32.NewProc("InvalidateRect")
+	pMoveToEx         = gdi32.NewProc("MoveToEx")
+	pLineTo           = gdi32.NewProc("LineTo")
 
 	// DPI 相关
 	pSetProcessDpiAwarenessContext = user32.NewProc("SetProcessDpiAwarenessContext")
@@ -159,7 +171,7 @@ const (
 	logPixelsX               = 88
 
 	// 设计基准：96 DPI（100% 缩放）下的尺寸
-	baseFontHeight = 13
+	baseFontHeight = 14
 )
 
 // dpiScale 是本进程的 DPI 缩放系数（1.0 = 100%）。所有界面尺寸都乘它。
@@ -264,16 +276,24 @@ func w16(s string) *uint16 {
 // Handler 是窗口过程回调：返回 true 表示已处理消息。
 type Handler func(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) bool
 
+type fontSpec struct {
+	px   int32
+	bold bool
+}
+
 // App 管理一个主窗口与其控件。
 type App struct {
 	Hwnd    syscall.Handle
 	handler Handler
 	font    uintptr
+	fonts   map[fontSpec]uintptr
 	items   map[uintptr]syscall.Handle
 
 	// 自绘与配色状态（均以控件句柄为键）
 	ownerBtns  map[syscall.Handle]bool
 	primary    map[syscall.Handle]bool
+	checkBoxes map[syscall.Handle]bool
+	checks     map[syscall.Handle]bool
 	panels     map[syscall.Handle]bool
 	textColors map[syscall.Handle]uintptr
 }
@@ -289,8 +309,11 @@ func globalWndProc(hwnd syscall.Handle, msg uint32, wp uintptr, lp unsafe.Pointe
 		a := apps[hwnd]
 		delete(apps, hwnd)
 		appMu.Unlock()
-		if a != nil && a.font != 0 {
-			pDeleteObject.Call(a.font)
+		if a != nil {
+			for _, f := range a.fonts {
+				pDeleteObject.Call(f)
+			}
+			a.fonts = nil
 			a.font = 0
 		}
 		r, _, _ := pDefWindowProcW.Call(uintptr(hwnd), uintptr(msg), wp, uintptr(lp))
@@ -341,6 +364,7 @@ func registerWindowClass(class string, wc *wndClassEx) (string, error) {
 
 // NewApp 创建主窗口（居中显示，微软雅黑字体）。
 // class 是首选窗口类名；若已被占用会自动追加唯一后缀，title 是窗口标题；handler 是消息回调（可传 nil）。
+// width/height 是客户区设计尺寸（96 DPI），非客户区由系统额外加上。
 func NewApp(class, title string, width, height int32, handler Handler) (*App, error) {
 	InitDPI()
 	initPalette()
@@ -348,9 +372,12 @@ func NewApp(class, title string, width, height int32, handler Handler) (*App, er
 
 	a := &App{
 		handler:    handler,
+		fonts:      map[fontSpec]uintptr{},
 		items:      map[uintptr]syscall.Handle{},
 		ownerBtns:  map[syscall.Handle]bool{},
 		primary:    map[syscall.Handle]bool{},
+		checkBoxes: map[syscall.Handle]bool{},
+		checks:     map[syscall.Handle]bool{},
 		panels:     map[syscall.Handle]bool{},
 		textColors: map[syscall.Handle]uintptr{},
 	}
@@ -377,8 +404,15 @@ func NewApp(class, title string, width, height int32, handler Handler) (*App, er
 		return nil, err
 	}
 
-	width = S(width)
-	height = S(height)
+	width, height = S(width), S(height)
+	// 传入的宽高按客户区计算，补上标题栏/边框后再居中，避免底部控件被裁切
+	cw, ch := width, height
+	wr := rect{0, 0, width, height}
+	pAdjustWindowRect.Call(uintptr(unsafe.Pointer(&wr)), uintptr(wsOverlappedWindow), 0, 0)
+	width, height = wr.Right-wr.Left, wr.Bottom-wr.Top
+	if width <= 0 || height <= 0 {
+		width, height = cw, ch
+	}
 	// 按屏幕尺寸居中
 	sw, _, _ := pGetSystemMetrics.Call(smCXScreen)
 	sh, _, _ := pGetSystemMetrics.Call(smCYScreen)
@@ -405,12 +439,28 @@ func NewApp(class, title string, width, height int32, handler Handler) (*App, er
 	appMu.Lock()
 	apps[a.Hwnd] = a
 	appMu.Unlock()
-	// 微软雅黑，字高随 DPI 放大（CreateFontW 负值 = 字符高度，用补码传）
-	fontH := int32(-(float64(baseFontHeight) * dpiScale))
-	a.font, _, _ = pCreateFontW.Call(
-		uintptr(int64(fontH)), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0,
-		uintptr(unsafe.Pointer(w16("Microsoft YaHei UI"))))
+	a.font = a.fontFor(baseFontHeight, false)
 	return a, nil
+}
+
+// fontFor 按设计字号（96 DPI 像素）和粗细创建/复用字体。
+func (a *App) fontFor(px int32, bold bool) uintptr {
+	spec := fontSpec{px: px, bold: bold}
+	if f, ok := a.fonts[spec]; ok {
+		return f
+	}
+	weight := uintptr(400)
+	if bold {
+		weight = 600
+	}
+	fontH := int32(-(float64(px) * dpiScale))
+	f, _, _ := pCreateFontW.Call(
+		uintptr(int64(fontH)), 0, 0, 0, weight, 0, 0, 0, 1, 0, 0, 5, 0,
+		uintptr(unsafe.Pointer(w16("Microsoft YaHei UI"))))
+	if f != 0 {
+		a.fonts[spec] = f
+	}
+	return f
 }
 
 // intercept 处理自绘按钮与控件配色消息；返回 (结果, 是否已处理)。
@@ -418,14 +468,28 @@ func NewApp(class, title string, width, height int32, handler Handler) (*App, er
 func (a *App) intercept(msg uint32, wp uintptr, lp unsafe.Pointer) (uintptr, bool) {
 	switch msg {
 	case wmDrawItem:
-		if dis := (*drawItemStruct)(lp); dis != nil && a.ownerBtns[dis.hwndItem] {
-			drawOwnerButton(dis, a.primary[dis.hwndItem])
-			return 1, true
+		dis := (*drawItemStruct)(lp)
+		if dis != nil {
+			if a.checkBoxes[dis.hwndItem] {
+				drawOwnerCheckBox(dis, a.checks[dis.hwndItem])
+				return 1, true
+			}
+			if a.ownerBtns[dis.hwndItem] {
+				drawOwnerButton(dis, a.primary[dis.hwndItem])
+				return 1, true
+			}
+		}
+	case wmCommand:
+		hwndCtl := syscall.Handle(lp)
+		if a.checkBoxes[hwndCtl] && uint32(wp>>16) == bnClicked {
+			a.checks[hwndCtl] = !a.checks[hwndCtl]
+			pInvalidateRect.Call(uintptr(hwndCtl), 0, 1)
+			return 0, true
 		}
 	case wmCtlColorStatic, wmCtlColorEdit:
 		return a.ctlColor(syscall.Handle(wp), syscall.Handle(lp)), true
 	case wmCtlColorBtn:
-		// 分组框（BS_GROUPBOX 也是 BUTTON 类）背景与窗口一致
+		// 分组框/自绘控件背景与窗口一致
 		pSetBkColor.Call(wp, colorBg)
 		return bgBrush, true
 	}
@@ -474,8 +538,9 @@ func drawOwnerButton(dis *drawItemStruct, primary bool) {
 	oldPen, _, _ := pSelectObject.Call(uintptr(dis.hDC), pen)
 	r := dis.rcItem
 	// 内缩 1px 让 1px 描边完整落在控件矩形内
+	round := uintptr(S(12))
 	pRoundRect.Call(uintptr(dis.hDC),
-		uintptr(r.Left+1), uintptr(r.Top+1), uintptr(r.Right-1), uintptr(r.Bottom-1), 8, 8)
+		uintptr(r.Left+1), uintptr(r.Top+1), uintptr(r.Right-1), uintptr(r.Bottom-1), round, round)
 	pSelectObject.Call(uintptr(dis.hDC), oldBr)
 	pSelectObject.Call(uintptr(dis.hDC), oldPen)
 	pDeleteObject.Call(br)
@@ -491,6 +556,67 @@ func drawOwnerButton(dis *drawItemStruct, primary bool) {
 	pSetTextColor.Call(uintptr(dis.hDC), fg)
 	pDrawTextW.Call(uintptr(dis.hDC), uintptr(unsafe.Pointer(w16(text))), ^uintptr(0),
 		uintptr(unsafe.Pointer(&rc)), dtCenter|dtVCenter|dtSingleLine)
+}
+
+// drawOwnerCheckBox 自绘复选框：圆角方框 + 对勾，避免无视觉样式时退化成经典灰框。
+func drawOwnerCheckBox(dis *drawItemStruct, checked bool) {
+	r := dis.rcItem
+	hdc := dis.hDC
+	disabled := dis.itemState&odsDisabled != 0
+
+	box := S(18)
+	left := r.Left + S(2)
+	top := r.Top + (r.Bottom-r.Top-box)/2
+
+	border, bg := colorBorder, colorPanel
+	if checked {
+		bg = colorAccent
+		border = colorAccent
+		if disabled {
+			bg = colorAccentDisabled
+			border = colorAccentDisabled
+		}
+	}
+	br, _, _ := pCreateSolidBrush.Call(bg)
+	pen, _, _ := pCreatePen.Call(psSolid, 1, border)
+	oldBr, _, _ := pSelectObject.Call(uintptr(hdc), br)
+	oldPen, _, _ := pSelectObject.Call(uintptr(hdc), pen)
+	pRoundRect.Call(uintptr(hdc),
+		uintptr(left), uintptr(top), uintptr(left+box), uintptr(top+box),
+		uintptr(S(8)), uintptr(S(8)))
+	pSelectObject.Call(uintptr(hdc), oldBr)
+	pSelectObject.Call(uintptr(hdc), oldPen)
+	pDeleteObject.Call(br)
+	pDeleteObject.Call(pen)
+
+	if checked {
+		checkPen, _, _ := pCreatePen.Call(psSolid, uintptr(maxInt32(2, S(2))), colorOnAccent)
+		old, _, _ := pSelectObject.Call(uintptr(hdc), checkPen)
+		pMoveToEx.Call(uintptr(hdc), uintptr(left+S(4)), uintptr(top+S(9)), 0)
+		pLineTo.Call(uintptr(hdc), uintptr(left+S(8)), uintptr(top+S(13)))
+		pLineTo.Call(uintptr(hdc), uintptr(left+S(14)), uintptr(top+S(5)))
+		pSelectObject.Call(uintptr(hdc), old)
+		pDeleteObject.Call(checkPen)
+	}
+
+	textRect := r
+	textRect.Left = left + box + S(8)
+	fg := colorText
+	if disabled {
+		fg = colorTextMuted
+	}
+	pSetBkMode.Call(uintptr(hdc), bkTransparent)
+	pSetTextColor.Call(uintptr(hdc), fg)
+	text := windowText(dis.hwndItem)
+	pDrawTextW.Call(uintptr(hdc), uintptr(unsafe.Pointer(w16(text))), ^uintptr(0),
+		uintptr(unsafe.Pointer(&textRect)), dtVCenter|dtSingleLine)
+}
+
+func maxInt32(a, b int32) int32 {
+	if a > b {
+		return a
+	}
+	return b
 }
 
 func windowText(h syscall.Handle) string {
@@ -529,6 +655,52 @@ func (a *App) SetPrimaryButton(id uintptr) {
 	if h := a.Get(id); h != 0 {
 		a.primary[h] = true
 	}
+}
+
+// CheckBox 创建自绘复选框（先用 BS_OWNERDRAW 创建，再挂到复选框绘制表）。
+func (a *App) CheckBox(x, y, width, height int32, id uintptr) syscall.Handle {
+	h := a.Control("BUTTON", StyleOwnerButton, x, y, width, height, id)
+	if h != 0 {
+		delete(a.ownerBtns, h)
+		a.checkBoxes[h] = true
+	}
+	return h
+}
+
+// SetFontSize 给指定控件设置字号与加粗（px 为 96 DPI 下的像素字号）。
+func (a *App) SetFontSize(id uintptr, px int32, bold bool) {
+	h := a.Get(id)
+	if h == 0 {
+		return
+	}
+	if f := a.fontFor(px, bold); f != 0 {
+		pSendMessageW.Call(uintptr(h), wmSetFont, f, 1)
+	}
+}
+
+// SetMargins 设置单行输入框左右内边距。
+func (a *App) SetMargins(id uintptr, left, right int32) {
+	h := a.Get(id)
+	if h == 0 {
+		return
+	}
+	lr := uint32(S(left))&0xFFFF | (uint32(S(right))&0xFFFF)<<16
+	pSendMessageW.Call(uintptr(h), emSetMargins, ecLeftMargin|ecRightMargin, uintptr(lr))
+}
+
+// SetTextPadding 设置多行编辑框内容与边框之间的内边距。
+func (a *App) SetTextPadding(id uintptr, left, top, right, bottom int32) {
+	h := a.Get(id)
+	if h == 0 {
+		return
+	}
+	var rc rect
+	pGetClientRect.Call(uintptr(h), uintptr(unsafe.Pointer(&rc)))
+	rc.Left += S(left)
+	rc.Top += S(top)
+	rc.Right -= S(right)
+	rc.Bottom -= S(bottom)
+	pSendMessageW.Call(uintptr(h), emSetRect, 0, uintptr(unsafe.Pointer(&rc)))
 }
 
 // SetPanel 把控件设为白底面板（日志区/教程正文）。
@@ -570,11 +742,14 @@ func (a *App) SetText(id uintptr, text string) {
 	}
 }
 
-// Checked 读取复选框状态（BS_AUTOCHECKBOX）。
+// Checked 读取复选框状态（自绘复选框读本地状态，原生复选框读 BM_GETCHECK）。
 func (a *App) Checked(id uintptr) bool {
 	h := a.Get(id)
 	if h == 0 {
 		return false
+	}
+	if _, ok := a.checkBoxes[h]; ok {
+		return a.checks[h]
 	}
 	r, _, _ := pSendMessageW.Call(uintptr(h), bmGetCheck, 0, 0)
 	return r == 1
@@ -761,14 +936,14 @@ const (
 	// 按钮（BUTTON + BS_OWNERDRAW）：统一走本包自绘
 	StyleOwnerButton = 0x000B
 
-	// 复选框（BUTTON + BS_AUTOCHECKBOX）
-	StyleCheckBox = 0x0003
-
 	// 分组框（BUTTON + BS_GROUPBOX）
 	StyleGroupBox = 0x0007 | wsGroup
 
 	// Label（STATIC）
 	StyleLabel = 0
+
+	// 单行路径输入框（EDIT）
+	StyleInput = wsBorder | esAutoHScroll
 
 	// 多行只读日志（EDIT）
 	StyleLogEdit = wsVScroll | esMulti | esAutoV | esReadOnly | esWantRet | wsBorder

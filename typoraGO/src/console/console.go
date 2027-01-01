@@ -66,7 +66,7 @@ func Paint(color, s string) string {
 func Banner() {
 	fmt.Println()
 	fmt.Println(Paint(cBold+cCyan, "  ╔══════════════════════════════════════════════╗"))
-	fmt.Println(Paint(cBold+cCyan, "  ║        Typora 激活工具  (Go 单文件版)        ║"))
+	fmt.Println(Paint(cBold+cCyan, "  ║                  TyporaPlus                  ║"))
 	fmt.Println(Paint(cBold+cCyan, "  ╚══════════════════════════════════════════════╝"))
 }
 
