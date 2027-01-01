@@ -175,6 +175,7 @@ var (
 	pGlobalLock       = k32.NewProc("GlobalLock")
 	pGlobalUnlock     = k32.NewProc("GlobalUnlock")
 	pGlobalFree       = k32.NewProc("GlobalFree")
+	pRtlMoveMemory    = k32.NewProc("RtlMoveMemory")
 
 	// DPI 相关
 	pSetProcessDpiAwarenessContext = user32.NewProc("SetProcessDpiAwarenessContext")
@@ -1156,8 +1157,7 @@ func SetClipboardText(text string) bool {
 		pGlobalFree.Call(h)
 		return false
 	}
-	dst := unsafe.Slice((*uint16)(unsafe.Pointer(ptr)), len(u))
-	copy(dst, u)
+	pRtlMoveMemory.Call(ptr, uintptr(unsafe.Pointer(&u[0])), uintptr(len(u))*2)
 	pGlobalUnlock.Call(h)
 	if r, _, _ := pSetClipboardData.Call(cfUnicode, h); r == 0 {
 		pGlobalFree.Call(h)

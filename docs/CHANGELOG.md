@@ -14,7 +14,7 @@
 
 ### 验证
 - 卡片界面的路径读取、复选框切换、日志复制到剪贴板与清空冒烟验证通过；标签垂直居中后截图核对布局。
-- `gofmt`、`git diff --check` 通过；清理未使用符号后以临时副本执行 `go build -buildvcs=false -trimpath -ldflags '-s -w -H=windowsgui'` 通过。
+- `gofmt`、`go vet ./...`、`git diff --check` 通过；清理未使用符号后以临时副本执行 `go build -buildvcs=false -trimpath -ldflags '-s -w -H=windowsgui'` 通过。
 
 ### 提交
 - 以 `git rev-parse v1.2.0` 为准。
