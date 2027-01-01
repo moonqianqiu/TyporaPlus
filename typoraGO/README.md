@@ -46,17 +46,7 @@ Windows 平台的 Typora 本地激活工具：**单文件 exe、零第三方依�
 的顺序自动检测。**官方安装包装的 Typora，装在哪个盘都能自动找到**；免安装版 / 装在非常规
 目录时自动检测不到，点界面上的「浏览…」自己选一次即可（会记住，下次自动带出来）。
 
-**常见问题**
-
-| 情况 | 处理 |
-|---|---|
-| 激活后仍显示试用 | 关掉 Typora 重开（补丁在启动时生效）；仍有问题先「回滚还原」再「一键激活」 |
-| 每次打开都弹未激活 | 旧试用残留导致；点「回滚还原」→ 再「一键激活」 |
-| 想升级 Typora | 补丁已拦截自动更新：先「回滚还原」→ 装新版 → 再「一键激活」 |
-| 杀毒软件报毒 | 未签名 exe 常见误报，加白名单 |
-| 想恢复原版 | 点「回滚还原」，备份自动还原、不留残留 |
-
-更详细的原理、兼容性核查与排错见 [docs/TECHNICAL.md](../docs/TECHNICAL.md)。
+**常见问题**：先看根 [README.md](../README.md) 的常见问题速查；运行期现象排查、日志判据与实机验证见 [docs/TROUBLESHOOTING.md](../docs/TROUBLESHOOTING.md)，版本兼容性见 [docs/COMPATIBILITY.md](../docs/COMPATIBILITY.md)，原理与实现见 [docs/TECHNICAL.md](../docs/TECHNICAL.md)。
 
 ## 命令行（可脚本化，零输入）
 
@@ -79,7 +69,7 @@ typoratool.exe --no-color                   控制台模式关闭彩色输出
 typoraGO/
 ├── build.bat            双击编译（产物 typoratool.exe，GUI 子系统、不弹 CMD 窗口）
 ├── go.mod               module typoratool（go 1.21，无任何第三方依赖）
-├── typoratool.exe       编译产物（已 gitignore）
+├── typoratool.exe       构建产物（不入库，已 gitignore）
 ├── assets/
 │   ├── typoratool.ico            程序图标（9 个尺寸，从 Typora 原版 T 图标重绘）
 │   ├── typoratool.exe.manifest   只声明 DPI 感知 + asInvoker
@@ -133,7 +123,8 @@ python tools/make_icon.py <源图> assets/typoratool.ico    # 重新生成图标
   保险丝翻转、机器码解码与自动生成、路径容错、注入点定位、代码生成、假安装端到端（激活→校验→回滚→校验）等
 - 环境变量 `TYPORATOOL_TEST=1`：跳过真实注册表与 `%APPDATA%\Typora` 的写入（自测用）
 - 环境变量 `TYPORATOOL_DEBUG=1`：把启动阶段进度写 `%TEMP%\typoratool-debug.log`（排查卡死用）
-- 注入模板 `src/patcher/hook.go` 是补丁行为本体，改动后必须实机验证 `[L] pass`（见 [docs/TECHNICAL.md](../docs/TECHNICAL.md) §1.3）
+- 注入模板 `src/patcher/hook.go` 是补丁行为本体，改动后必须实机验证 `[L] pass`（见 [docs/TECHNICAL.md](../docs/TECHNICAL.md) §1.3 与 [docs/TROUBLESHOOTING.md](../docs/TROUBLESHOOTING.md)）
+- 新版本兼容性核查工具用法见 [docs/RELEASE-CHECK.md](../docs/RELEASE-CHECK.md)
 
 ## 免责声明
 

@@ -15,10 +15,12 @@
 |---|---|---|
 | `recon-license.js` | 解析 `app.asar`(.bak) 头、还原 `launch.dist.js`、扫描 jsc 字符串并输出授权锚点命中 | `node recon-license.js <Typora安装目录> [字符串表输出路径]` |
 | `main-node-recon.js` | 扫描 `main.node` 的导出面与内嵌密钥特征（§五 排除项验证） | `node main-node-recon.js <main.node 路径>` |
-| `jsc-strings.txt` | jsc 可打印字符串全量转储（1,859 条） | 文本文件，直接搜索 |
+| `jsc-strings.txt` | jsc 可打印字符串全量转储（1,859 行；大小写敏感去重后 1,733 条） | 文本文件，直接搜索 |
 
 前置条件：Typora 安装目录里有官方原件 —— `resources/app.asar.bak`（打完补丁后的一级备份）或未打补丁的 `resources/app.asar`，以及 `resources/app.asar.unpacked/main.node`。
 `recon-license.js` 不传输出路径时，字符串表写到系统临时目录 `%TEMP%\jsc-strings.txt`。
+
+> 新版本 Typora 安装包的兼容性核查请用 `tools/check-release.ps1`，用法与手工流程见 [docs/RELEASE-CHECK.md](../RELEASE-CHECK.md)；本目录脚本用于复现 1.14.10 的逆向证据。
 
 ---
 
@@ -36,7 +38,7 @@
 |---|---|---|
 | `atom.compiled.dist.jsc` | 388,344 | `93c3569e6229acfde76167a877b69e5c`… |
 | `launch.dist.js` | 1,383 | `3ec9df885d96feaa030b2e34f02007a1b`… |
-| `package.json` | 252 | — |
+| `package.json` | 252 | 未记录 |
 
 三个文件合计 389,979 字节，800 + 389,979 = 390,779，与实际大小**完全一致**——归档无填充、无附加数据。
 
@@ -67,9 +69,15 @@ require("./atom.compiled.dist.jsc");
 - 它**只能在编译它的那个 V8 里运行**——本机 Node 24.21.0 实测加载报 `cachedDataRejected: true`，证实跨 V8 不可用，也就**没有通用的 jsc 反编译工具**；
 - `launch.dist.js` 是**纯文本 JS 且是最早执行的入口**，这就是所有补丁都选它做注入点的原因。
 
+**注入点（1.14.10 实测）**：
+
+- 由 `patcher.FindFirstRequire` 定位第一个完整语句 `require(...);`（Go 实现规则见 [docs/RELEASE-CHECK.md](../RELEASE-CHECK.md) §4.4）；
+- 文件开头前 4 个 `require()` 后跟的是逗号，首个完整语句命中 `require("module");`，占 char **98–115**，插入点在其后 = **116**（ASCII 段内字节偏移与字符偏移一致）；
+- 插入点位于 `require("./atom.compiled.dist.jsc")` 之前，Hook 早于业务字节码执行；注入块经 `new vm.Script()` 单独解析与拼接后解析均通过，且与入口顶层标识符无重名（`fs` 复用外层作用域）。
+
 ---
 
-## 三、授权链路全景（jsc 字符串表 1,859 条还原）
+## 三、授权链路全景（jsc 字符串全量转储 1,859 行，去重后 1,733 条）
 
 ### 3.1 主流程骨架
 
@@ -95,13 +103,15 @@ require("./atom.compiled.dist.jsc");
       · 离线激活入口：offlineActivation（本版仍存在）
 ```
 
+**试用天数来源（1.14.10 实测）**：日志先出现 `[WindowsLicenseLocalStore] IDate : 10/24/2026`，随后 `[L] installDate is 10/24/2026, trail remains: 15 days`。剩余天数取自注册表 `IDate`，不是 `profile.data` 里的 `_iD`；所以「启动即刷新 + 定时把 `IDate` 写回当天」有效，清理 `profile.data` 不影响天数显示。
+
 ### 3.2 机器码（`license.machineCode`）
 
 - `handle license.machineCode` 是主进程注册的 IPC 处理器；
 - 1.14.10 实测返回 base64(`{"v":"win|1.14.10","i":"rxBwL7id6u","l":"DESKTOP-4DC7V5C | Htryone | Windows"}`)：
   - `i` = fingerprint（硬件指纹，参与本地比对）
   - `l` = deviceId（人读的设备名，**本地校验不比对**——分离变量实验证实）
-- 有复刻者声称 1.14.10 改成了 `{v,l,f,u}`；本机复测**不支持**该说法，`{v,i,l}` 仍有效（详见 [docs/TECHNICAL.md §3.2.5](../TECHNICAL.md)）。
+- 有复刻者声称 1.14.10 改成了 `{v,l,f,u}`；本机复测**不支持**该说法，`{v,i,l}` 仍有效（见本报告 §四 与 [docs/COMPATIBILITY.md](../COMPATIBILITY.md) §四）。
 
 ### 3.3 license code 的本地校验（三层）
 
@@ -175,7 +185,7 @@ crypto.publicDecrypt = function (key, buffer) {
 | 变动 | 概率 | 冲击 | 预案 |
 |---|---|---|---|
 | Electron 大版本升级 | 高（不受 Typora 控制） | fuses/V8/Node API 面变化 | 方案只依赖 `crypto`/`fs`/`net` 稳定 API；每次升级跑全套测试即可发现 |
-| 机器码字段变（`{v,i,l}` → 其它） | 中 | 自动生成的机器码字段不匹配 | 改 `patcher.AutoMachineCode` 的字段映射；症状与处置见 [docs/TECHNICAL.md §4.2](../TECHNICAL.md) |
+| 机器码字段变（`{v,i,l}` → 其它） | 中 | 自动生成的机器码字段不匹配 | 改 `patcher.AutoMachineCode` 的字段映射；症状与处置见 [docs/TROUBLESHOOTING.md](../TROUBLESHOOTING.md) |
 | 验签改纯在线强校验 | 低（离线优先设计与之矛盾） | 路线 1 失效 | 兜底：回滚为官方原版并保留旧版安装包母本；或购买正版（$14.99 买断 1.x） |
 | 启用 `EnableEmbeddedAsarIntegrityValidation` fuse | 低 | 解包目录路线受影响 | fuse 本身在 exe 里仍可翻转；真启用时需重新评估 |
 
@@ -191,20 +201,37 @@ crypto.publicDecrypt = function (key, buffer) {
 
 | 偏移 | 字符串 | 意义 |
 |---|---|---|
-| 87,138 | `[WindowsLicenseLocalStore] ` | 本地授权存取日志前缀 |
-| 89,618 | `publicDecrypt` | **RSA 公钥解密 —— 主 Hook 点** |
+| 86,881 | `native-reg` | 注册表存取模块 |
+| 86,905 | `Software\Typora` | 授权键 |
+| 87,138 | `[WindowsLicenseLocalStore] ` | 读写 SLicense / IDate 的日志前缀 |
+| 89,618 | **`publicDecrypt`** | **RSA 公钥解密 —— 主 Hook 点** |
+| 89,679 | `jsDecrypt` | 纯 JS RSA 解密兜底 |
 | 93,078 | `base64` | SLicense 字段解码 |
-| 107,673 | `trailRemains is ` | 试用剩余天数 |
+| 93,109 / 93,185 | `pure = ` / `pure js failed ` | 原生解密失败时回退纯 JS |
+| 94,242 | `fingerprint` | 设备指纹 |
+| 95,248 | `IDate` | 安装日期（试用天数来源） |
+| 96,866 | `MachineGuid` | `machineId` 由 `HKLM\…\Cryptography\MachineGuid` 派生 |
+| 97,594 | **`2nd `** | **二次校验日志前缀** |
+| 98,691 | `equals` | 紧邻 `2nd`，二次校验比较逻辑 |
+| 99,564 | `[watch L] hasL: ` | license 状态监听 |
+| 103,878 / 103,929 | `renew` / `[renewLicense] license renewed in 12h` | 本地续订 |
+| 104,684 | `[renewL]: unfill due to renew fail` | 续订失败 → 吊销 |
+| 107,673 / 107,766 | `trailRemains is ` / `[L] installDate is ` | 试用剩余天数 |
 | 108,382 | `[L] pass~@` | 校验通过标记 |
-| 121,040 | `license.machineCode` | 机器码 IPC 入口 |
+| 117,994 / 118,055 | **`api/client/activate`** / `[License] response code is ` | **激活接口 —— Hook 点** |
+| 121,040 / 121,257 | `license.machineCode` / `[machineCode] ` | 机器码入口 |
+| 122,888 | `api/client/deactivate` | 注销接口 |
+| 130,246 | `onUnfillLicense` | 吊销回调 |
+| 293,589 / 329,179 | `checkForUpdates` / `typora-update` | 自动更新入口 |
+| 335,010 / 338,108 | `electron-fetch` / `node-machine-id` | 网络与设备指纹依赖 |
 | — | `[L] validate server return empty/fail` | 服务器校验分支 |
-| — | `[renewL]: unfill due to renew fail` | 续期失败 → 清空 SLicense |
 | — | `^([A-Z0-9]{6}-){3}[A-Z0-9]{6}$` | license code 格式 |
 | — | `L23456789ABCDEFGHJKMNPQRSTUVWXYZ` | license code 字母表（去 I/O/0/1） |
 | — | `checksum failed` | license code 本地校验和 |
 | — | `offlineActivation` | 离线激活入口 |
 | — | `OUT_OF_LIMIT` / `INVALIDATE` / `WRONG_USER` | 服务器状态码 |
-| — | `SOFTWARE\Microsoft\Cryptography` + `MachineGuid` | 指纹原料 |
+
+> 口径：上表来自 `atom.compiled.dist.jsc` 的字符串存在性证据，能证明「1.14.10 里确实有这些授权环节」，不能单独证明某函数在第几行被调用；要证明调用点需用 DevTools 断点或 hook 打日志。
 
 ## 附录 C：SLicense 格式解析
 
@@ -218,6 +245,39 @@ crypto.publicDecrypt = function (key, buffer) {
 
 ## 附录 D：分析过程存档
 
-- 全量字符串表：本目录 `jsc-strings.txt`（1,859 条）
+- 全量字符串表：本目录 `jsc-strings.txt`（1,859 行，大小写敏感去重后 1,733 条）
 - 侦察脚本：本目录 `recon-license.js`、`main-node-recon.js`（用法见开头「复现方式」）
 - 关键否证记录：本机 Node 24.21.0 加载 jsc → `cachedDataRejected: true`（跨 V8 不可用）
+
+## 附录 E：Electron Fuses 实测（1.14.10）
+
+在 `Typora.exe` 中定位哨兵 `dL7pKGdnNz796PbbjQWNKmHXBZaB9tsX`，**全文件仅 1 处**（偏移 188,457,008）。其后结构：
+
+| 相对偏移 | 值 | 含义 |
+|---|---|---|
+| +32 | `01` | fuse_version = V1 |
+| +33 | `09` | fuse_wire_length = 9 |
+| +34…+42 | `30 30 31 30 30 31 30 31 31` | 9 个开关（ASCII `'0'`/`'1'`），即 `001001011` |
+
+逐位解读（顺序取自 `@electron/fuses` 的 `FuseV1Options`）：
+
+| # | fuse | 原始 | 打补丁后 | 说明 |
+|---|---|---|---|---|
+| 0 | `RunAsNode` | 0 | 0 | |
+| 1 | `EnableCookieEncryption` | 0 | 0 | |
+| 2 | `EnableNodeOptionsEnvironmentVariable` | 1 | 1 | |
+| 3 | `EnableNodeCliInspectArguments` | 0 | 0 | |
+| 4 | `EnableEmbeddedAsarIntegrityValidation` | **0** | **0** | **未开启** —— 不会触发 asar 完整性校验 |
+| 5 | `OnlyLoadAppFromAsar` | **1** | **0** | **唯一被改写的一位** |
+| 6 | `LoadBrowserProcessSpecificV8Snapshot` | 0 | 0 | |
+| 7 | `GrantFileProtocolExtraPrivileges` | 1 | 1 | |
+| 8 | `WasmTrapHandlers` | 1 | 1 | |
+
+两个关键结论：
+
+1. **`EnableEmbeddedAsarIntegrityValidation = 0`** —— 一旦开启，解包 asar 后 Electron 会在 `Archive::Init()` 校验头哈希，失败即 `LOG(FATAL)` 直接终止进程。1.14.10 未开启，所以「解包 + 改目录」这条路可用。
+2. **`OnlyLoadAppFromAsar = 1`** —— 必须翻转。翻转后 `app.asar`（已改名）读不到 `package.json`，Electron 自动回退到 `resources/app/` 目录。
+
+实测逐位比对：原始 exe（`Typora.exe.bak`）wire = `001001011`，打补丁后（`Typora.exe`）= `001000011`，**只有第 5 位变了**，其余 8 位一致。
+
+> `@electron/fuses` 是纯 ESM 包（`"type": "module"`），`require()` 需要 Node ≥ 22.12；1.14.10 核查时本机 Node v24.14.0 实测正常。

@@ -1,6 +1,6 @@
 # Typora 新版本兼容性核查手册（RELEASE-CHECK）
 
-这份手册说明怎么在**不修改真实系统**的前提下，用发布核查脚本判断官方新版 Typora 安装包与当前 typoratool 是否兼容；以及脚本失效时怎么按步骤手工复查。
+这份手册说明怎么在**不修改真实系统**的前提下，用发布核查脚本判断官方新版 Typora 安装包与当前 typoratool 是否兼容；以及脚本失效时怎么按步骤手工复查。版本支持状态、未验证项与已知风险见 [COMPATIBILITY.md](COMPATIBILITY.md)。
 
 相关文件：
 
@@ -8,9 +8,9 @@
 |---|---|
 | `tools/check-release.ps1` | 入口脚本：核验安装包 → 解包到临时目录 → 调用 Go 核查工具 → 生成报告 → 清理 |
 | `typoraGO/tools/releasecheck/main.go` | Go 核查工具：静态检查 + 最小 fixture 的激活/回滚演练 |
-| `docs/REVERSE-1.14.10/jsc-strings.txt` | jsc 字符串基线（1.14.10 实测还原，共 1,733 条唯一串） |
+| `docs/REVERSE-1.14.10/jsc-strings.txt` | jsc 字符串基线（1.14.10 全量转储 1,859 行，大小写敏感去重后 1,733 条；工具加载时按去重后比较） |
 | `docs/REVERSE-1.14.10/recon-license.js` | 深度逆向勘察脚本（可选，手工取证用） |
-| `docs/TECHNICAL.md` | 技术手册（§3.3 历史核查记录、§3.6 核查方法索引） |
+| `docs/TECHNICAL.md` | 技术手册（当前原理与实现；核查方法见本文件） |
 
 ---
 
@@ -156,7 +156,7 @@ asar 头格式（与 `typoraGO/src/asar/asar.go` 一致）：
 
 ### 4.5 jsc 字符串与锚点
 
-字符串还原规则：在 `atom.compiled.dist.jsc` 中取长度 ≥ 8 的可打印 ASCII（0x20–0x7E）连续片段，去重。1.14.10 基线 1,733 条唯一串（`docs/REVERSE-1.14.10/jsc-strings.txt`），1.14.18 为 1,738 条（新增 8、减少 3，均为噪音）。
+字符串还原规则：在 `atom.compiled.dist.jsc` 中取长度 ≥ 8 的可打印 ASCII（0x20–0x7E）连续片段，去重。1.14.10 基线文件 `docs/REVERSE-1.14.10/jsc-strings.txt` 共 1,859 行、去重后 1,733 条；1.14.18 为 1,738 条（新增 8、减少 3，均为噪音）。
 
 锚点定义在 `typoraGO/tools/releasecheck/main.go` 的 `anchors` 表（按“字符串集合中包含该子串的条数”统计，区分大小写）：
 
@@ -271,7 +271,7 @@ err = patcher.RollbackPatch(p, func(s string) { log.Println(s) })
 |---|---|
 | 增删 jsc 锚点 | `typoraGO/tools/releasecheck/main.go` 的 `anchors` 表（同步本手册 4.5 节） |
 | 增删 Electron API 字符串 | 同文件 `exeAPI` 表（同步 4.6 节） |
-| 换基线字符串文件 | 替换 `docs/REVERSE-1.14.10/jsc-strings.txt` 或传 `-baseline`；同步更新 4.5 节的条数说明 |
+| 换基线字符串文件 | 替换 `docs/REVERSE-1.14.10/jsc-strings.txt` 或传 `-baseline`；同步更新 [DOC-MAINTENANCE.md](DOC-MAINTENANCE.md) 与 4.5 节的口径说明 |
 | 1.14.10 加载器哈希常量 | `baselineLauncherSHA`（只影响“与基线一致/不同”这条提示） |
 | 最小 fixture 组成 | 同文件 `fixtureOK` 那段的三项复制列表；以及断言表 |
 | 解包 / 下载 / 报告路径逻辑 | `tools/check-release.ps1` 的「1. innoextract」「2. 解包」「3. 运行 Go 核查工具」「4. 报告与清理」四段 |
@@ -301,4 +301,4 @@ err = patcher.RollbackPatch(p, func(s string) { log.Println(s) })
 
 | 版本 | 安装包 SHA256（前 16 位） | Electron | launch.dist.js SHA256（前 16 位） | 结果 | 备注 |
 |---|---|---|---|---|---|
-| 1.14.18 | `459E34A1240010FB` | 42.2.0 | `3ec9df885d96feaa` | 文件级兼容：40 项全部 PASS，0 FAIL / 0 WARN | 2027-01-01 用 `check-release.ps1` 实测；launch.dist.js 与 1.14.10 逐字节一致；`jsc` 388,392 B（1.14.10 为 388,344 B，唯一串 1,738 vs 1,733）；fuses 1 处哨兵，`OnlyLoadAppFromAsar='1'`；运行期 `[L] pass` 记录另见 `docs/TECHNICAL.md` §3.3 |
+| 1.14.18 | `459E34A1240010FB` | 42.2.0 | `3ec9df885d96feaa` | 文件级兼容：40 项全部 PASS，0 FAIL / 0 WARN | 2027-01-01 用 `check-release.ps1` 实测；launch.dist.js 与 1.14.10 逐字节一致；`jsc` 388,392 B（1.14.10 为 388,344 B，去重后 1,738 vs 1,733）；fuses 1 处哨兵，`OnlyLoadAppFromAsar='1'`；运行期 `[L] pass` 记录另见 `docs/CHANGELOG.md` `1.0.8` 节 |
