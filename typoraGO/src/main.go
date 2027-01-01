@@ -21,7 +21,6 @@ import (
 	"syscall"
 
 	"typoratool/src/console"
-	"typoratool/src/fuses"
 	"typoratool/src/patcher"
 	"typoratool/src/system"
 	"typoratool/src/ui"
@@ -307,40 +306,10 @@ func activate(cache *patcher.Cache, assumeYes bool) error {
 		return fmt.Errorf("已经是打过补丁的状态；要重打请先执行「回滚」")
 	}
 
-	// 机器码：缓存的直接用；没有就自动生成，全程零输入。
-	// 依据：本地校验只比对 fingerprint，而 fingerprint 运行时由注入代码取本机真实值覆盖，
-	// deviceId 不参与比对（2026-10-23 分离变量实验定案），所以自动生成完全等效。
-	var mi patcher.MachineInfo
-	mc := cache.MachineCode
-	if mc != "" {
-		m, err := patcher.DecodeMachineCode(mc)
-		if err != nil {
-			console.Warn("已保存的机器码无法解析（" + err.Error() + "），改用自动生成")
-			mc = ""
-		} else {
-			mi = m
-			console.Info("使用已保存的机器码：" + mi.I)
-		}
-	}
-	if mc == "" {
-		mc, mi, err = patcher.AutoMachineCode(p)
-		if err != nil {
-			return fmt.Errorf("自动生成机器码失败：%w", err)
-		}
-		console.Info("机器码已自动生成（fingerprint 运行时取本机真实值）：" + mi.I)
-	}
-
-	// 邮箱：同理，缓存 → 自动生成，零输入。
-	email := cache.Email
-	if email == "" {
-		email = patcher.AutoEmail()
-		console.Info("邮箱已自动生成：" + email)
-	}
-
-	cache.MachineCode = mc
-	cache.Email = email
-	if err := patcher.SaveCache(*cache); err != nil {
-		console.Warn("保存配置失败（不影响激活）：" + err.Error())
+	// 机器码/邮箱：缓存优先，没有就自动生成，全程零输入（见 resolveActivation）。
+	mi, email, err := resolveActivation(p, cache)
+	if err != nil {
+		return err
 	}
 
 	fmt.Println()
@@ -410,38 +379,36 @@ func doStatus(cache patcher.Cache) {
 	}
 	p := patcher.NewPaths(cache.Path)
 	fmt.Printf("\n  安装目录  : %s\n", p.Root)
-	if err := p.Validate(); err != nil {
-		console.Fail(err.Error())
+	s := inspect(p)
+	if !s.Valid {
+		console.Fail(s.Describe)
 		return
 	}
-	fmt.Printf("  安装状态  : %s\n", p.Describe())
-	if ver := patcher.ReadTyporaVersion(p); ver != "" {
-		fmt.Printf("  Typora 版本: %s\n", ver)
+	fmt.Printf("  安装状态  : %s\n", s.Describe)
+	if s.Version != "" {
+		fmt.Printf("  Typora 版本: %s\n", s.Version)
 	}
-	fmt.Printf("  app.asar  : %s\n", existsText(p.Asar))
-	fmt.Printf("  app.asar.bak: %s\n", existsText(p.AsarBak))
-	fmt.Printf("  app 目录  : %s\n", existsText(p.AppDir))
-	fmt.Printf("  app.bak   : %s\n", existsText(p.AppBakDir))
-	fmt.Printf("  exe 备份  : %s\n", existsText(p.ExeBak))
-	if st, err := fuses.OnlyLoadAppFromAsarState(p.Exe); err == nil {
+	fmt.Printf("  app.asar  : %s\n", existsText(s.Asar))
+	fmt.Printf("  app.asar.bak: %s\n", existsText(s.AsarBak))
+	fmt.Printf("  app 目录  : %s\n", existsText(s.App))
+	fmt.Printf("  app.bak   : %s\n", existsText(s.AppBak))
+	fmt.Printf("  exe 备份  : %s\n", existsText(s.ExeBak))
+	if s.FuseKnown {
 		txt := "开启（原版）"
-		if st == '0' {
+		if s.FuseState == '0' {
 			txt = "关闭（已打补丁）"
 		}
 		fmt.Printf("  OnlyLoadAppFromAsar: %s\n", txt)
 	}
-	if patcher.Exists(p.LaunchDist) {
-		b, _ := os.ReadFile(p.LaunchDist)
-		if strings.Contains(string(b), patcher.InjectedMarker) {
+	if s.HasInject {
+		if s.Injected {
 			fmt.Printf("  注入代码  : 已注入\n")
 		} else {
 			fmt.Printf("  注入代码  : 未注入\n")
 		}
 	}
-	sl, okSl := system.RegReadString(syscall.HKEY_CURRENT_USER, patcher.RegKey, "SLicense")
-	id, okId := system.RegReadString(syscall.HKEY_CURRENT_USER, patcher.RegKey, "IDate")
-	fmt.Printf("  注册表 SLicense: %s\n", valueText(sl, okSl))
-	fmt.Printf("  注册表 IDate   : %s\n", valueText(id, okId))
+	fmt.Printf("  注册表 SLicense: %s\n", valueText(s.SLicense, s.HasS))
+	fmt.Printf("  注册表 IDate   : %s\n", valueText(s.IDate, s.HasI))
 	if cache.MachineCode != "" {
 		if mi, err := patcher.DecodeMachineCode(cache.MachineCode); err == nil {
 			fmt.Printf("  已存机器码: fingerprint=%s version=%s\n", mi.I, mi.V)
@@ -453,8 +420,8 @@ func doStatus(cache patcher.Cache) {
 	fmt.Println()
 }
 
-func existsText(p string) string {
-	if patcher.Exists(p) {
+func existsText(exists bool) string {
+	if exists {
 		return "存在"
 	}
 	return "不存在"

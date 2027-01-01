@@ -134,7 +134,7 @@ func quoteArgs(args []string) string {
 		if i > 0 {
 			b = append(b, ' ')
 		}
-		if a != "" && !strings_containsAny(a, " \t\"") {
+		if a != "" && !strings.ContainsAny(a, " \t\"") {
 			b = append(b, a...)
 			continue
 		}
@@ -162,15 +162,4 @@ func quoteArgs(args []string) string {
 		b = append(b, '"')
 	}
 	return string(b)
-}
-
-func strings_containsAny(s, chars string) bool {
-	for _, c := range s {
-		for _, k := range chars {
-			if c == k {
-				return true
-			}
-		}
-	}
-	return false
 }

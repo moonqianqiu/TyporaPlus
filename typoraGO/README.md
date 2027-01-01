@@ -5,8 +5,8 @@
 
 # typoratool — Typora 激活工具（Go 版）
 
-`typora_crack.js` 的 Go 重写版：**单文件 exe、零第三方依赖、不装 Node 也能跑**。
-默认是**图形界面**（原生 Win32，无第三方 UI 库）；控制台菜单用 `--cli`。
+Windows 平台的 Typora 本地激活工具：**单文件 exe、零第三方依赖、不装 Node 也能跑**。
+默认是**图形界面**（原生 Win32，纯 syscall 实现，按钮为 owner-draw 自绘）；控制台菜单用 `--cli`。
 
 ## 使用（真·一键）
 
@@ -20,6 +20,8 @@
 
 窗口四个按钮：`一键激活` / `回滚还原` / `刷新状态` / `使用教程`（教程窗口里写了机器码怎么找、邮箱怎么写、常见问题）。
 另外：**重复启动会被挡住**（单实例锁，第二次双击只会把已有窗口唤到前台）。
+
+界面：640×600 浅色窗口；「一键激活」为蓝色实心强调按钮，其余为白底描边按钮；日志区白底；底部提示为次要灰色。
 
 ## 教程：机器码怎么找？邮箱怎么写？路径怎么选？
 
@@ -41,7 +43,7 @@
 | `D:\Apps\Typora\resources\app` | ⚠️ 更深 → 也会自动纠正（最多往上找三层） |
 
 一般不用管：工具按 ① 上次记住的路径 → ② 注册表 `App Paths`（HKLM 再 HKCU）→ ③ 常见安装位置
-的顺序自动检测。**官方安装包装的 Typora，装在哪个盘都能自动找到**；绿色版 / 免安装版 / 装在非常规
+的顺序自动检测。**官方安装包装的 Typora，装在哪个盘都能自动找到**；免安装版 / 装在非常规
 目录时自动检测不到，点界面上的「浏览…」自己选一次即可（会记住，下次自动带出来）。
 
 **常见问题**
@@ -49,10 +51,12 @@
 | 情况 | 处理 |
 |---|---|
 | 激活后仍显示试用 | 关掉 Typora 重开（补丁在启动时生效）；仍有问题先「回滚还原」再「一键激活」 |
-| 每次打开都弹未激活 | 他机旧试用残留导致；点「回滚还原」→ 再「一键激活」 |
+| 每次打开都弹未激活 | 旧试用残留导致；点「回滚还原」→ 再「一键激活」 |
 | 想升级 Typora | 补丁已拦截自动更新：先「回滚还原」→ 装新版 → 再「一键激活」 |
 | 杀毒软件报毒 | 未签名 exe 常见误报，加白名单 |
 | 想恢复原版 | 点「回滚还原」，备份自动还原、不留残留 |
+
+更详细的原理、兼容性核查与排错见 [docs/TECHNICAL.md](../docs/TECHNICAL.md)。
 
 ## 命令行（可脚本化，零输入）
 
@@ -67,34 +71,35 @@ typoratool.exe --no-elevate                 调试用：不自动提权
 typoratool.exe --no-color                   控制台模式关闭彩色输出
 ```
 
-缓存位置 `%USERPROFILE%\.typoratool.json`；与 JS 版 `~/.typora_crack_config.json` 互不干扰；
-补丁产物与 JS 版完全同构，**两套工具可互相回滚**。
+缓存位置 `%USERPROFILE%\.typoratool.json`（路径 / 机器码 / 邮箱）。
 
 ## 目录结构（按职责分包）
 
 ```
 typoraGO/
 ├── build.bat            双击编译（产物 typoratool.exe，GUI 子系统、不弹 CMD 窗口）
-├── go.mod               module typoratool
+├── go.mod               module typoratool（go 1.21，无任何第三方依赖）
 ├── typoratool.exe       编译产物（已 gitignore）
 ├── assets/
 │   ├── typoratool.ico            程序图标（9 个尺寸，从 Typora 原版 T 图标重绘）
 │   ├── typoratool.exe.manifest   只声明 DPI 感知 + asInvoker
-│   └── *-preview-*.png           图标预览（白底/黑底各一张，生成时自动产出）
+│   └── typoratool-logo.png       README 用 logo
 ├── tools/
 │   └── make_icon.py     重新生成图标（需 Pillow；源图取 Typora 的 icon_512x512@2x.png）
 └── src/
-    ├── main.go          入口：命令行参数、提权、单实例锁、界面分发
+    ├── main.go          入口：命令行参数、提权、单实例锁、控制台菜单
+    ├── core.go          控制台/图形界面共用：机器码与邮箱解析、状态检查
+    ├── gui.go           图形界面（业务层）：布局、消息路由、动作、教程窗口
     ├── rsrc.syso        图标 + 清单编译成的资源对象（由 build.bat 自动生成/复用）
-    ├── ui/              原生 Win32 控件封装（窗口/DPI 缩放/控件/消息/文件夹选择框）
+    ├── ui/              原生 Win32 控件封装（窗口/DPI 缩放/自绘按钮/调色板/消息/文件夹选择框）
     ├── console/         控制台界面（--cli 用）
-    ├── system/          Windows 系统层：注册表、进程、提权
+    ├── system/          Windows 系统层：注册表、进程、提权、用户 Hive 重定向
     ├── asar/            asar 归档解析与解包（只读）
     ├── fuses/           Electron 保险丝读写
     └── patcher/         补丁核心：实体/机器码/注入模板/激活/回滚/配置
 ```
 
-依赖方向单向：`main → ui / console / patcher / fuses / system`，`patcher → asar / fuses / system`，无循环依赖。
+依赖方向单向：`main → ui / console / patcher / system / asar / fuses`，`patcher → asar / fuses / system`，无循环依赖。
 
 ## 图标
 
@@ -112,35 +117,22 @@ typoraGO/
 重绘脚本 `tools/make_icon.py`，源图是 Typora 自带的 `resources\assets\icon\icon_512x512@2x.png`（1024×1024）。
 窗口图标不是靠资源 ID 取的，而是运行时用 `ExtractIconExW` 按索引从 exe 里取（免得依赖资源 ID 编号）。
 
-## 与 JS 版的差异（有测试佐证）
-
-| 项 | JS 版 | Go 版 |
-|---|---|---|
-| 依赖 | Node 22 + npm 五个包 | 无（单 exe，syscall 直调） |
-| 界面 | 控制台问答 | 原生图形界面（DPI 感知、随缩放清晰）+ `--cli` 控制台 |
-| 指纹注册表缓存（v1.0.6 `__FP_KEY`） | **从未生效**（模板字面量把 `HKCU\\Software\\Typora` 转义成 `HKCUSoftwareTypora`，MFp 匹配正则同病）——一直靠 8ms 轮询兜底 | 正常生效（路径与正则均正确，`parity_test` 断言） |
-| 二次激活时 exe 备份 | 每次覆盖 `.bak`（可能把已翻保险丝的 exe 存进备份） | 仅在 `.bak` 不存在时备份，回滚恢复的始终是原版 |
-| 半途失败 | 可能留下中间态 | 已完成的破坏性步骤自动逆序撤销 |
-| 重复启动 | 可开多个 | 单实例锁：第二次只唤前台 |
-
-注入代码本体与 JS 版**逐字节一致**（`TestHookMatchesJSScript` 从仓库 JS 实时提取 `getInsertCode` 输出比对，
-上述已知转义缺陷按 Go 版正确写法归一化）。
-
 ## 开发
 
 ```
 go install github.com/akavel/rsrc@latest      # 一次性：图标/清单嵌入工具（已装则在 %USERPROFILE%\go\bin）
-go test ./...                                 # 10 个测试：asar 往返/真实归档解包、保险丝翻转、
-                                              # 机器码解码与自动生成、路径容错、注入点定位、代码生成、
-                                              # 与 JS 版逐字节对齐、假安装端到端（激活→校验→回滚→校验）
-bash build.bat 或双击 build.bat                # 编译（缺 src\rsrc.syso 会自动生成）
+go test ./src/...                             # 本地测试（*_test.go 不进仓库，见下）
+build.bat 或 bash build.bat                    # 编译（缺 src\rsrc.syso 会自动生成）
 go build -o typoratool.exe ./src              # 手动编译（需 src\rsrc.syso 已存在，否则没图标）
 python tools/make_icon.py <源图> assets/typoratool.ico    # 重新生成图标（需 Pillow）
 ```
 
 - `src/rsrc.syso`：图标 + 清单的资源对象，Go 构建时自动链入（同目录有 .go 就会被识别）
+- 测试文件（`*_test.go`）按约定被 `.gitignore` 忽略、不进仓库；本地测试覆盖 asar 往返/真实归档解包、
+  保险丝翻转、机器码解码与自动生成、路径容错、注入点定位、代码生成、假安装端到端（激活→校验→回滚→校验）等
 - 环境变量 `TYPORATOOL_TEST=1`：跳过真实注册表与 `%APPDATA%\Typora` 的写入（自测用）
 - 环境变量 `TYPORATOOL_DEBUG=1`：把启动阶段进度写 `%TEMP%\typoratool-debug.log`（排查卡死用）
+- 注入模板 `src/patcher/hook.go` 是补丁行为本体，改动后必须实机验证 `[L] pass`（见 [docs/TECHNICAL.md](../docs/TECHNICAL.md) §1.3）
 
 ## 免责声明
 

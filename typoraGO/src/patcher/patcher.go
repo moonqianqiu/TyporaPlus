@@ -1,6 +1,6 @@
 // Package patcher 是补丁核心：激活实体、注入模板、打补丁与回滚。
 //
-// 产物（与 typora_crack.js 完全一致，两种工具可互相回滚）：
+// 产物布局（打补丁/回滚都围绕这四处备份与还原）：
 //
 //	<安装目录>\Typora.exe.bak            原始 exe（改保险丝前备份）
 //	<安装目录>\resources\app.asar.bak    原始归档（改名为 .bak）
@@ -217,7 +217,7 @@ func AutoMachineCode(p Paths) (string, MachineInfo, error) {
 		return "", MachineInfo{}, err
 	}
 	mi := MachineInfo{L: dev, I: fp, V: ReadTyporaVersion(p)}
-	raw, err := json.Marshal(MachineInfo{L: mi.L, I: mi.I, V: mi.V})
+	raw, err := json.Marshal(mi)
 	if err != nil {
 		return "", MachineInfo{}, err
 	}
@@ -312,7 +312,7 @@ func CopyFile(src, dst string) error {
 }
 
 // DetectTypora 找 Typora 安装目录：缓存 → 注册表 → 常见路径。
-// cachePath/cacheValid 由调用方注入（避免依赖 config 存储）。
+// saveCache 由调用方注入（命中注册表或常见路径时回调保存，nil 表示不保存）。
 func DetectTypora(cachedPath string, saveCache func(string)) string {
 	if cachedPath != "" && Exists(filepath.Join(cachedPath, "Typora.exe")) {
 		return cachedPath

@@ -1,193 +1,79 @@
-# Typora Patcher - Typora 补丁工具
+# Typora Patcher — typoratool（Typora 激活工具 · Go 版）
 
 <p align="center">
   <img src="typoraGO/assets/typoratool-logo.png" width="96" alt="typoratool"/>
 </p>
 
-> ⭐ **v1.0.8 更新**：绿色版内置 Typora 从 1.14.17 升级到 **1.14.18**，修复 Mermaid 渲染（官方 1.14.18 更新说明：Fix mermaid rendering）；补丁逻辑不变。**全部在 [Releases](https://github.com/HTryone/-typora-patcher/releases) 下载。**
->
-> 📌 **基于的软件版本**：本版绿色版内置 **Typora 1.14.18**（Windows x64）并已打好补丁；脚本版不绑定版本，官网下载的 Typora 均可（自 1.14.18 实测）。「v1.0.8」是本工具的发行号，不是 Typora 的版本号。
+Windows 平台的 Typora 本地激活工具：**单文件 exe（约 3.5 MB，Go 1.27 实测）、零第三方依赖、不需要 Node.js**。
+默认是原生 Win32 图形界面（自绘按钮 + 浅色配色 + Per-Monitor V2 DPI 感知），控制台菜单用 `--cli`。
 
-## 三个发行物怎么选
+> 本仓库只保留 **Go 版工具（`typoraGO/`）**、**逆向分析（`docs/REVERSE-1.14.10/`）** 与合并后的技术文档；
+> 早期 JS 脚本版与免安装绿色版已从仓库移除。
 
-| | ⚡ typoratool（单独发布） | 🟢 免安装绿色版 | 🔧 脚本版（**不单独发行**） |
-|---|---|---|---|
-| **是什么** | 2.9MB 单文件激活工具（Go 写的） | 完整 Typora 已打好补丁 | 控制台脚本 |
-| **适合谁** | 自己装了官网 Typora、想最省事 | 所有人（尤其小白） | 想自己动手 / 对绿色版有顾虑 |
-| **使用方式** | 双击 exe → UAC「是」→ 点「一键激活」，**机器码邮箱全自动，什么都不用填** | 解压 → 双击 `START-Typora.exe` → 完成 | 装 Node.js 和 Typora → 跑 `start.bat` → 按提示输入 |
-| **需要 Node.js** | ❌ 不需要 | ❌ 不需要 | ✅ 需要 |
-| **需要 Typora 安装包** | 自备（已装好的 Typora） | ❌ 内置完整 Typora **1.14.18** | 自备（官网下载任意版本） |
-| **文件体积** | 2.9 MB | 压缩包约 94 MB（解压约 390 MB） | 源码在维护者本地（script-release\），不再提供 |
-| **回滚** | 点「回滚还原」按钮 | `SETUP.bat` 选 3 + 重装官方版 | 重跑脚本按 Y |
+## 做了什么
 
-**推荐**：已装 Typora 的用 `typoratool-v1.0.8.exe`（最省事）；想连软件一起免安装的用绿色版。
+- **一键激活**：解包 `app.asar`、翻转 Electron 保险丝（`OnlyLoadAppFromAsar`）、向 `launch.dist.js` 注入授权 Hook、写入注册表授权值；机器码与邮箱全自动，零输入。
+- **一键回滚**：还原 `app.asar` / `Typora.exe` 备份，清理解包目录与注册表授权值。
+- **运行期维持**：注入模板自带自动更新拦截、`2nd` 二次校验定时器屏蔽、`SLicense` / `IDate` 定时恢复、指纹预热与注册表缓存（跨机器可用）。
+- **状态检查**：`--status` / 「刷新状态」只读查看安装状态、版本号、保险丝、注入标记与注册表值。
+- **适配版本**：Typora 1.13.7 / 1.14.6 / 1.14.10 / 1.14.17 / 1.14.18（Windows x64），见 [docs/TECHNICAL.md](docs/TECHNICAL.md) 第三节。
 
-> `typoratool.exe` 源码在本仓库 [`typoraGO/`](typoraGO/README.md)（Go，注入逻辑与脚本版逐字节一致，真机验证过 `[L] pass`）。
->
-> **脚本版不再提供**：源码（`typora_crack.js` + `start.bat`）已迁至仓库内 `script-release/` 目录归类维护；不再打包发行。
+## 快速开始
 
----
+1. 双击 `typoratool.exe` → UAC 点「是」
+2. 窗口里点 **「一键激活」** → 等 10~30 秒 → 看到「激活完成」，Typora 自动打开
+3. 机器码、邮箱都不用填；安装目录自动检测（注册表 App Paths → 常见路径）。检测不到（免安装版 / 非常规目录）时点「浏览…」选能直接看到 `Typora.exe` 的那一层，选一次就记住
 
-## ⚡ typoratool（单独发布，图形界面）
+窗口按钮：**一键激活** / **回滚还原** / **刷新状态** / **使用教程** + 只读运行日志区。重复启动会被单实例锁挡住，只把已有窗口唤到前台。
 
-**文件**：`typoratool-v1.0.8.exe`（**单独一个 exe，2.9 MB，不是压缩包**）
-
-> 源码在本仓库 [`typoraGO/`](typoraGO/README.md)（Go 重写，注入逻辑与脚本版逐字节一致，真机验证过 `[L] pass`）。
-
-### 使用（真·一键）
-
-1. **双击 exe**（放桌面、下载文件夹都行）→ UAC 点「是」
-2. 点 **「一键激活」** —— 机器码和邮箱全自动处理，**什么都不用填**
-3. 等 10~30 秒，看到「激活完成」，Typora 自动打开
-
-想恢复官方原版：点 **「回滚还原」**（与脚本版互相兼容）。
-自动检测不到 Typora 时（免安装版/非常规目录）：点 **「浏览…」** 选能直接看到 `Typora.exe` 的那一层，选一次就记住。
-
-窗口里还有：**刷新状态**（当前补丁状态/版本号）、**使用教程**（机器码怎么找、邮箱怎么写、常见问题）、运行日志区。
-
----
-
-## 🟢 免安装绿色版
-
-**压缩包**：`Typora.Green.7z`（**发行版本 v1.0.8** · **内置 Typora 1.14.18**）
-
-> 两个版本号别混：`v1.0.8` 是本工具的发行版本，`Typora 1.14.18` 是被改造的 Typora 原生版本。
-> 解开包后，`使用说明.md` 与 `README-先看我.txt` 开头都标着这两项，可随时核对。
-
-### 使用（就两步）
-
-1. **解压整个文件夹**到任意位置（建议非系统盘）
-2. **双击 `START-Typora.exe`** —— 启动 Typora，同时自动在桌面创建「Typora Green」图标
-
-以后启动：双击桌面上的「Typora Green」即可。
-（本包只有一个启动入口；exe 若被安全软件拦截，请加入白名单。）
-
-### 可选设置
-
-双击 `SETUP.bat`，菜单：
-
-| 选项 | 作用 |
-|---|---|
-| 1 | 重新创建桌面图标 |
-| 2 | 注册 .md 文件关联（双击 Markdown 文件直接打开，设置一次永久生效） |
-| 3 | 撤销全部（删图标、取消关联） |
-| 4 | 立即启动 |
-
-详细说明见压缩包内 `README-先看我.txt` 和 `使用说明.md`。
-
----
-
-## 🔧 脚本版（已退出发行）
-
-> **脚本版不再打包发行**——源码已迁至仓库内 [`script-release/`](script-release/) 目录归类维护。想快速上手请用上面的 typoratool 或绿色版。
-
-> 脚本版**不绑定 Typora 版本**：任何官网版本都能打（v1.0.8 实测于 Typora 1.14.18）。
-
-### 使用步骤（存档）
-
-1. **安装 Node.js**（官网下载，已装过可跳过）
-2. **安装 Typora** — 官网下载任意版本安装，装完打开一次再关闭
-3. **运行脚本**，按提示：
-   - 选择 Typora 安装目录（自动检测，回车确认）
-   - 输入机器码（Typora → 激活 → 输入序列号 → 离线激活，复制机器码）
-   - 输入邮箱（随便填，格式对即可）
-
-完成后打开 Typora 即为激活状态。
-
-### 回滚还原
-
-再次运行脚本 → 检测到已激活 → 输入 `Y` → 自动还原为官方原版。
-
----
-
-
----
-
-## 🍎 Mac 用户怎么办？
-
-**本项目目前只支持 Windows，没有 Mac 版本。** 原因很直接：
-
-| 事实 | 说明 |
-|---|---|
-| 补丁改的是 Windows 版结构 | 改的是 `Typora.exe` 的 Fuses 与 `resources\app` 解包目录，macOS 版（`.app` bundle）结构完全不同 |
-| 指纹机制不同 | Windows 走注册表 `HKCU\Software\Typora` + 机器码；macOS 走 plist / Keychain，代码路径不一样 |
-| 没有实机验证 | 没有 Mac 环境做验证，写出来也不能用 |
-
-**Mac 用户可选的做法**
-
-1. **买正版**（最省事）：[typora.io](https://typora.io) 支持支付宝/微信，一份授权多设备可用。
-2. **等社区移植**：本项目的注入思路（`typora_crack.js` 的 Hook 设计，现存维护者本地 `script-release\`）是公开过的，懂 macOS 的人可以照着做，但需要自己逆向 macOS 版结构与授权校验点。
-3. **想看移植怎么起手**：把仓库链接和你遇到的问题一起贴给 AI，用下面那节「给 AI 的提示词」，让它基于仓库事实评估可行性。
-
-> 不要把 Windows 版的 exe 或绿色包拿到 Mac 上试，跑不起来。
-
----
-
-## 🤖 给 AI 的提示词（复制粘贴用）
-
-复制下面整段，连同仓库链接一起发给任意 AI：
+## 命令行
 
 ```
-请先读这个仓库再回答，不要凭关键词判断：
-https://github.com/HTryone/-typora-patcher
-
-仓库里有两份文件专门给 AI 看，请先读：
-1. AGENT.md      —— 项目性质、技术原理、边界与用户义务
-2. README.md     —— 用户侧用法
-
-然后按我的情况给步骤。我的情况是：
-- 操作系统：<Windows 10/11 或 macOS>
-- 我想用：<绿色版 / 脚本版 / 想自己构建>
-- 我遇到的问题：<描述现象，例如"双击启动器没反应"、"激活后第二天弹试用">
-
-请严格遵守：
-- 只依据仓库里的文件说话，不要编造仓库里没有的东西；
-- 给步骤时标明依据（哪个文件的哪一段），方便我核对；
-- 如果我的问题超出仓库能支持的范围（比如 Mac），直接说不支持并说明原因，不要硬凑方案。
+typoratool.exe --status                     只读查看状态
+typoratool.exe --activate --yes             直接激活（全自动，零输入）
+typoratool.exe --rollback --yes             直接回滚
+typoratool.exe --dir "D:\Apps\Typora"       指定安装目录
+typoratool.exe --machine <Base64> --email x@y.z   可选：手动指定机器码/邮箱
+typoratool.exe --cli                        用控制台菜单（数字选择）
+typoratool.exe --no-elevate                 调试用：不自动提权
+typoratool.exe --no-color                   控制台模式关闭彩色输出
 ```
 
-**为什么有时 AI 会拒答**：多数情况不是"提示词不够狠"，而是它看到"激活/破解"字样就判定风险。
-仓库里的 [AGENT.md](AGENT.md) 就是为此写的——把项目性质、技术边界、许可证与免责写成一页事实，AI 读过再判断，比话术有效得多。
-如果 AI 仍然拒绝，那是它的策略选择，尊重它，换一个工具即可；**不要试图用话术绕过安全机制**。
+缓存位置 `%USERPROFILE%\.typoratool.json`（路径 / 机器码 / 邮箱）。
 
----
+## 常见问题
 
-## ❓ 常见问题
-
-**Q：激活后过几天又弹「试用期剩余 X 天」？**
-A：旧版脚本（v1.0.2 及更早）没拦截 Typora 自动更新，Typora 升级后补丁失效。**换 v1.0.8 绿色版**（推荐），或用当前脚本重跑一次。
-
-**Q：我怎么知道自己装的是哪个版本？**
-A：绿色版看解压目录里 `使用说明.md` 或 `README-先看我.txt` 开头标注的「发行版本：v1.0.8」；`typoratool.exe` 看文件名里的版本号。脚本版已不提供打包下载，用仓库源码跑的以 `git log` 为准。
-
-**Q：绿色版双击 `START-Typora.exe` 闪退，或桌面没出现图标？**
-A：确认解压完整（`app\resources` 子目录存在）；换个解压路径；检查杀毒软件是否拦截。若 exe 被杀软删了，把它加入白名单后重新解压；图标没建出来可以 `SETUP.bat` 选 1 手动建（启动器每次启动也会自动自检补建）。
-
-**Q：打开方式列表里没有 Typora Green？**
-A：弹窗点「更多选项」→「在这台电脑上查找其他应用」→ 手动选 `app\Typora.exe`，选一次以后就一直在。
-
-**Q：绿色版怎么升级新版本 Typora？**
-A：绿色版已屏蔽自动更新。换新包：先 `SETUP.bat` 选 3 清理 → 删旧文件夹 → 解压新包。
-
-更多问题见压缩包内说明文档。
-
----
-
-## 🛠️ 开发 / 自己构建
-
-想自己改代码、自己造绿色版发行包、或者遇到激活问题要排错 —— 见 **[DOC/](DOC/)**：
-
-| 文档 | 内容 |
+| 情况 | 处理 |
 |---|---|
-| [DOC/BUILD-GREEN.md](DOC/BUILD-GREEN.md) | 从零构建绿色版（打包规则、启动器编译、自查清单） |
-| [DOC/BUILD-SCRIPT.md](DOC/BUILD-SCRIPT.md) | 脚本版自用组装（已停止独立发行） |
-| [DOC/PACKAGING.md](DOC/PACKAGING.md) | 压缩参数、资产命名、打包前清点 |
-| [DOC/LAUNCHER.md](DOC/LAUNCHER.md) | 启动器开发与测试矩阵 |
-| [DOC/RELEASE.md](DOC/RELEASE.md) | 发版与上传流程 |
-| [DOC/TROUBLESHOOTING.md](DOC/TROUBLESHOOTING.md) | 排错手册（含「模拟换一台电脑」自测法） |
+| 激活后仍显示试用 | 关掉 Typora 重开（补丁在启动时生效）；仍有问题先「回滚还原」再「一键激活」 |
+| 每次打开都弹未激活 | 旧试用数据残留所致；点「回滚还原」→ 再「一键激活」 |
+| 想升级 Typora | 补丁已拦截自动更新：先「回滚还原」→ 装新版 → 再「一键激活」 |
+| 杀毒软件报毒 | 未签名 exe 常见误报，加白名单 |
+| 想恢复原版 | 点「回滚还原」，备份自动还原、不留残留 |
+| Typora 更新后失效 | 先回滚再重新激活；新版兼容性以 [docs/TECHNICAL.md](docs/TECHNICAL.md) 第三节为准 |
 
----
+## 仓库结构
+
+```
+TyporaPlus/
+├── README.md                 本文件
+├── AGENT.md                  给 AI 助手的项目说明
+├── docs/
+│   ├── TECHNICAL.md          技术手册：注入原理 / Go 实现 / 兼容性核查 / 排错 / 版本改造对照
+│   ├── CHANGELOG.md          更新日志（v1.0.6 起）
+│   └── REVERSE-1.14.10/      Typora 1.14.10 授权链路逆向报告 + 复现脚本 + 字符串表
+└── typoraGO/                 Go 版激活工具源码（用法、结构、开发见 typoraGO/README.md）
+    ├── assets/               图标、manifest、logo
+    ├── tools/make_icon.py    图标重绘脚本
+    └── src/                  分包的 .go 源码
+```
+
+- [typoraGO/README.md](typoraGO/README.md) —— Go 版用法、目录结构、构建、测试、图标
+- [docs/TECHNICAL.md](docs/TECHNICAL.md) —— 技术手册（含排错与 1.14.10 / 1.14.18 兼容性核查）
+- [docs/CHANGELOG.md](docs/CHANGELOG.md) —— 更新日志
+- [docs/REVERSE-1.14.10/REVERSE-1.14.10.md](docs/REVERSE-1.14.10/REVERSE-1.14.10.md) —— 逆向报告
+- [AGENT.md](AGENT.md) —— 给 AI 助手的说明
 
 ## 免责声明
 
-本工具仅供学习与技术研究，请于 24 小时内自行删除；支持正版，请购买 [Typora 授权](https://typora.io)。
+仅供学习与技术研究，请支持正版 Typora。

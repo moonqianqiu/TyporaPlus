@@ -1,5 +1,6 @@
 // Package ui 封装本项目用到的 Win32 控件与窗口原语（纯 syscall，零第三方依赖）。
-// 业务代码只跟 Window / Control 结构体打交道，不直接碰 Win32 常量。
+// 业务代码只跟 App / Control 打交道，不直接碰 Win32 常量。
+// 按钮统一走 owner-draw 自绘（圆角、悬停/按下/禁用三态配色），窗口与标签背景统一走浅色调色板。
 package ui
 
 import (
@@ -32,18 +33,57 @@ const (
 	cbsAutoH    = 0x0040
 
 	wmSetText  = 0x000C
-	wmGetText  = 0x000D
-	wmGetLen   = 0x000E
 	wmSetFont  = 0x0030
 	emSetSel   = 0x00B1
 	emReplSel  = 0x00C2
-	bmGetCheck = 0x00F0
-	bmSetCheck = 0x00F1
+	wmDrawItem = 0x002B
 
-	swShow       = 5
-	swRestore    = 9
-	colorBtnFace = 15
+	wmCtlColorEdit   = 0x0133
+	wmCtlColorBtn    = 0x0135
+	wmCtlColorStatic = 0x0138
+
+	odsSelected = 0x0001 // 按钮处于按下状态
+	odsDisabled = 0x0004 // 按钮被禁用
+
+	dtCenter     = 0x0001
+	dtVCenter    = 0x0004
+	dtSingleLine = 0x0020
+
+	bkTransparent = 1
+	psSolid       = 0
+
+	swShow    = 5
+	swRestore = 9
 )
+
+// ---- 调色板（COLORREF = 0x00BBGGRR）----
+
+const (
+	colorBg             uintptr = 0x00F6F4F3 // 窗口/标签背景 #F3F4F6
+	colorPanel          uintptr = 0x00FFFFFF // 日志区/输入区白底
+	colorText           uintptr = 0x0037291F // 正文 #1F2937
+	colorTextMuted      uintptr = 0x0080726B // 次要文字 #6B7280
+	colorBorder         uintptr = 0x00E1D5CB // 次要按钮描边 #CBD5E1
+	colorAccent         uintptr = 0x00EB6325 // 强调按钮底色 #2563EB
+	colorAccentPressed  uintptr = 0x00D84E1D // 强调按钮按下 #1D4ED8
+	colorAccentDisabled uintptr = 0x00CBB4A5 // 强调按钮禁用 #A5B4CB
+	colorOnAccent       uintptr = 0x00FFFFFF // 强调按钮文字
+	colorBtnPressedBg   uintptr = 0x00F0E8E2 // 次要按钮按下底色 #E2E8F0
+	colorBtnDisabledBg  uintptr = 0x00F9F5F1 // 次要按钮禁用底色 #F1F5F9
+)
+
+var (
+	paletteOnce sync.Once
+	bgBrush     uintptr
+	panelBrush  uintptr
+)
+
+func initPalette() {
+	paletteOnce.Do(func() {
+		bgBrush, _, _ = pCreateSolidBrush.Call(colorBg)
+		panelBrush, _, _ = pCreateSolidBrush.Call(colorPanel)
+	})
+}
 
 // ---- Win32 API ----
 
@@ -71,7 +111,16 @@ var (
 	pFindWindowW      = user32.NewProc("FindWindowW")
 	pSetForegroundNW  = user32.NewProc("SetForegroundWindow")
 	pGetSystemMetrics = user32.NewProc("GetSystemMetrics")
+	pDrawTextW        = user32.NewProc("DrawTextW")
 	pCreateFontW      = gdi32.NewProc("CreateFontW")
+	pCreateSolidBrush = gdi32.NewProc("CreateSolidBrush")
+	pCreatePen        = gdi32.NewProc("CreatePen")
+	pSelectObject     = gdi32.NewProc("SelectObject")
+	pDeleteObject     = gdi32.NewProc("DeleteObject")
+	pRoundRect        = gdi32.NewProc("RoundRect")
+	pSetBkMode        = gdi32.NewProc("SetBkMode")
+	pSetTextColor     = gdi32.NewProc("SetTextColor")
+	pSetBkColor       = gdi32.NewProc("SetBkColor")
 
 	// DPI 相关
 	pSetProcessDpiAwarenessContext = user32.NewProc("SetProcessDpiAwarenessContext")
@@ -135,9 +184,6 @@ func getSystemDPI() uintptr {
 	return r
 }
 
-// Scale 返回当前 DPI 缩放系数。
-func Scale() float64 { return dpiScale }
-
 // S 把设计尺寸（96 DPI 基准）换算成当前 DPI 的实际像素。
 func S(v int32) int32 {
 	f := float64(v) * dpiScale
@@ -173,6 +219,21 @@ type msgStruct struct {
 	Pt      struct{ X, Y int32 }
 }
 
+// drawItemStruct 对应 Win32 DRAWITEMSTRUCT（WM_DRAWITEM 的 lParam）。
+type drawItemStruct struct {
+	CtlType    uint32
+	CtlID      uint32
+	itemID     uint32
+	itemAction uint32
+	itemState  uint32
+	hwndItem   syscall.Handle
+	hDC        syscall.Handle
+	rcItem     rect
+	itemData   uintptr
+}
+
+type rect struct{ Left, Top, Right, Bottom int32 }
+
 func w16(s string) *uint16 {
 	p, _ := syscall.UTF16PtrFromString(s)
 	return p
@@ -188,31 +249,45 @@ type App struct {
 	Hwnd  syscall.Handle
 	font  uintptr
 	items map[uintptr]syscall.Handle
+
+	// 自绘与配色状态（均以控件句柄为键）
+	ownerBtns  map[syscall.Handle]bool
+	primary    map[syscall.Handle]bool
+	panels     map[syscall.Handle]bool
+	textColors map[syscall.Handle]uintptr
 }
 
 // NewApp 创建主窗口（居中显示，微软雅黑字体）。
 // class 必须全局唯一；title 是窗口标题；handler 是消息回调（可传 nil）。
 func NewApp(class, title string, width, height int32, handler Handler) (*App, error) {
 	InitDPI()
+	initPalette()
 	inst, _, _ := pGetModuleHandleW.Call(0)
 
+	a := &App{
+		items:      map[uintptr]syscall.Handle{},
+		ownerBtns:  map[syscall.Handle]bool{},
+		primary:    map[syscall.Handle]bool{},
+		panels:     map[syscall.Handle]bool{},
+		textColors: map[syscall.Handle]uintptr{},
+	}
+
+	cb := syscall.NewCallback(func(hwnd syscall.Handle, msg uint32, wp uintptr, lp unsafe.Pointer) uintptr {
+		if r, handled := a.intercept(msg, wp, lp); handled {
+			return r
+		}
+		if handler != nil && handler(hwnd, msg, wp, uintptr(lp)) {
+			return 0
+		}
+		r, _, _ := pDefWindowProcW.Call(uintptr(hwnd), uintptr(msg), wp, uintptr(lp))
+		return r
+	})
 	var wc wndClassEx
 	wc.Size = uint32(unsafe.Sizeof(wc))
-	if handler != nil {
-		cb := syscall.NewCallback(func(hwnd syscall.Handle, msg uint32, wp, lp uintptr) uintptr {
-			if handler(hwnd, msg, wp, lp) {
-				return 0
-			}
-			r, _, _ := pDefWindowProcW.Call(uintptr(hwnd), uintptr(msg), wp, lp)
-			return r
-		})
-		wc.WndProc = cb
-	} else {
-		wc.WndProc = pDefWindowProcW.Addr()
-	}
+	wc.WndProc = cb
 	wc.Instance = syscall.Handle(inst)
 	wc.ClassName = w16(class)
-	wc.Background = syscall.Handle(colorBtnFace + 1)
+	wc.Background = syscall.Handle(bgBrush)
 	// 窗口/任务栏图标：从 exe 自身的图标资源按索引取（不依赖资源 ID），
 	// 不设的话 Windows 会给默认的通用图标。
 	if exe, err := os.Executable(); err == nil {
@@ -257,13 +332,99 @@ func NewApp(class, title string, width, height int32, handler Handler) (*App, er
 	if h == 0 {
 		return nil, err
 	}
-	a := &App{Hwnd: syscall.Handle(h), items: map[uintptr]syscall.Handle{}}
+	a.Hwnd = syscall.Handle(h)
 	// 微软雅黑，字高随 DPI 放大（CreateFontW 负值 = 字符高度，用补码传）
 	fontH := int32(-(float64(baseFontHeight) * dpiScale))
 	a.font, _, _ = pCreateFontW.Call(
 		uintptr(int64(fontH)), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0,
 		uintptr(unsafe.Pointer(w16("Microsoft YaHei UI"))))
 	return a, nil
+}
+
+// intercept 处理自绘按钮与控件配色消息；返回 (结果, 是否已处理)。
+// lp 是 Windows 原样传入的 lParam 指针（WM_DRAWITEM 时为 DRAWITEMSTRUCT*），仅在回调期间读取。
+func (a *App) intercept(msg uint32, wp uintptr, lp unsafe.Pointer) (uintptr, bool) {
+	switch msg {
+	case wmDrawItem:
+		if dis := (*drawItemStruct)(lp); dis != nil && a.ownerBtns[dis.hwndItem] {
+			drawOwnerButton(dis, a.primary[dis.hwndItem])
+			return 1, true
+		}
+	case wmCtlColorStatic, wmCtlColorEdit:
+		return a.ctlColor(syscall.Handle(wp), syscall.Handle(lp)), true
+	case wmCtlColorBtn:
+		// 分组框（BS_GROUPBOX 也是 BUTTON 类）背景与窗口一致
+		pSetBkColor.Call(wp, colorBg)
+		return bgBrush, true
+	}
+	return 0, false
+}
+
+// ctlColor 为标签/按钮/只读编辑框设置背景与文字色，返回背景画刷。
+func (a *App) ctlColor(hdc, hwnd syscall.Handle) uintptr {
+	bg, br := colorBg, bgBrush
+	if a.panels[hwnd] {
+		bg, br = colorPanel, panelBrush
+	}
+	fg := colorText
+	if c, ok := a.textColors[hwnd]; ok {
+		fg = c
+	}
+	pSetBkColor.Call(uintptr(hdc), bg)
+	pSetTextColor.Call(uintptr(hdc), fg)
+	return br
+}
+
+// drawOwnerButton 按按钮角色（强调/次要）与状态（正常/按下/禁用）自绘圆角按钮。
+func drawOwnerButton(dis *drawItemStruct, primary bool) {
+	disabled := dis.itemState&odsDisabled != 0
+	pressed := dis.itemState&odsSelected != 0
+
+	var bg, border, fg uintptr
+	switch {
+	case primary && disabled:
+		bg, border, fg = colorAccentDisabled, colorAccentDisabled, colorOnAccent
+	case primary && pressed:
+		bg, border, fg = colorAccentPressed, colorAccentPressed, colorOnAccent
+	case primary:
+		bg, border, fg = colorAccent, colorAccent, colorOnAccent
+	case disabled:
+		bg, border, fg = colorBtnDisabledBg, colorBtnPressedBg, colorTextMuted
+	case pressed:
+		bg, border, fg = colorBtnPressedBg, colorBorder, colorText
+	default:
+		bg, border, fg = colorPanel, colorBorder, colorText
+	}
+
+	br, _, _ := pCreateSolidBrush.Call(bg)
+	pen, _, _ := pCreatePen.Call(psSolid, 1, border)
+	oldBr, _, _ := pSelectObject.Call(uintptr(dis.hDC), br)
+	oldPen, _, _ := pSelectObject.Call(uintptr(dis.hDC), pen)
+	r := dis.rcItem
+	// 内缩 1px 让 1px 描边完整落在控件矩形内
+	pRoundRect.Call(uintptr(dis.hDC),
+		uintptr(r.Left+1), uintptr(r.Top+1), uintptr(r.Right-1), uintptr(r.Bottom-1), 8, 8)
+	pSelectObject.Call(uintptr(dis.hDC), oldBr)
+	pSelectObject.Call(uintptr(dis.hDC), oldPen)
+	pDeleteObject.Call(br)
+	pDeleteObject.Call(pen)
+
+	rc := dis.rcItem
+	if pressed {
+		rc.Top++
+		rc.Bottom++
+	}
+	text := windowText(dis.hwndItem)
+	pSetBkMode.Call(uintptr(dis.hDC), bkTransparent)
+	pSetTextColor.Call(uintptr(dis.hDC), fg)
+	pDrawTextW.Call(uintptr(dis.hDC), uintptr(unsafe.Pointer(w16(text))), ^uintptr(0),
+		uintptr(unsafe.Pointer(&rc)), dtCenter|dtVCenter|dtSingleLine)
+}
+
+func windowText(h syscall.Handle) string {
+	buf := make([]uint16, 256)
+	pGetWindowTextW.Call(uintptr(h), uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
+	return syscall.UTF16ToString(buf)
 }
 
 // Show 显示主窗口。
@@ -284,8 +445,32 @@ func (a *App) Control(class string, styleExtra uintptr, x, y, width, height int3
 	}
 	if h != 0 {
 		a.items[id] = syscall.Handle(h)
+		if styleExtra == StyleOwnerButton {
+			a.ownerBtns[syscall.Handle(h)] = true
+		}
 	}
 	return syscall.Handle(h)
+}
+
+// SetPrimaryButton 把按钮设为强调按钮（主色实心，用于「一键激活」）。
+func (a *App) SetPrimaryButton(id uintptr) {
+	if h := a.Get(id); h != 0 {
+		a.primary[h] = true
+	}
+}
+
+// SetPanel 把控件设为白底面板（日志区/教程正文）。
+func (a *App) SetPanel(id uintptr) {
+	if h := a.Get(id); h != 0 {
+		a.panels[h] = true
+	}
+}
+
+// SetMutedText 把标签文字设为次要灰色（底部提示等）。
+func (a *App) SetMutedText(id uintptr) {
+	if h := a.Get(id); h != 0 {
+		a.textColors[h] = colorTextMuted
+	}
 }
 
 // Instance 返回模块句柄。
@@ -320,9 +505,7 @@ func (a *App) Text(id uintptr) string {
 	if h == 0 {
 		return ""
 	}
-	buf := make([]uint16, 1024)
-	pGetWindowTextW.Call(uintptr(h), uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
-	return syscall.UTF16ToString(buf)
+	return windowText(h)
 }
 
 // AppendText 向多行编辑框末尾追加一行。
@@ -353,24 +536,8 @@ func (a *App) SetButtonsEnabled(ids []uintptr, on bool) {
 	}
 }
 
-// IsChecked 读复选框状态。
-func (a *App) IsChecked(id uintptr) bool {
-	h := a.Get(id)
-	if h == 0 {
-		return false
-	}
-	r, _, _ := pSendMessageW.Call(uintptr(h), bmGetCheck, 0, 0)
-	return r == 1
-}
-
 // Beep 提示音（0=OK，-1=错误）。
 func Beep(kind uint32) { user32.NewProc("MessageBeep").Call(uintptr(int32(kind))) }
-
-// SendMessage 向窗口发送消息（同步）。
-func SendMessage(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) uintptr {
-	r, _, _ := pSendMessageW.Call(uintptr(hwnd), uintptr(msg), wParam, lParam)
-	return r
-}
 
 // PostMessage 投递消息（异步，立即返回）。跨线程通知一律用它，避免死锁。
 func PostMessage(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) {
@@ -509,12 +676,8 @@ func (a *App) Run() {
 // ---- 样式常量（导出给业务层拼控件）----
 
 const (
-	// Window 样式
-	StyleWindow = wsOverlappedWindow
-
-	// Button
-	StyleButton        = 0
-	StyleDefaultButton = 0x0001 // BS_DEFPUSHBUTTON：回车触发、视觉加粗边框
+	// 按钮（BUTTON + BS_OWNERDRAW）：统一走本包自绘
+	StyleOwnerButton = 0x000B
 
 	// 分组框（BUTTON + BS_GROUPBOX）
 	StyleGroupBox = 0x0007 | wsGroup
@@ -522,17 +685,11 @@ const (
 	// Label（STATIC）
 	StyleLabel = 0
 
-	// 单行输入（EDIT）：ES_AUTOHSCROLL=0x80 + 边框
-	StyleInput = 0x80 | wsBorder
-
 	// 多行只读日志（EDIT）
 	StyleLogEdit = wsVScroll | esMulti | esAutoV | esReadOnly | esWantRet | wsBorder
 
 	// 下拉框（COMBOBOX）
 	StyleCombo = wsVScroll | cbsDropdown | cbsAutoH
-
-	// 复选框（BUTTON）：BS_CHECKBOX=0x2 + WS_GROUP
-	StyleCheckbox = 0x0002 | wsGroup
 )
 
 const wsGroup = 0x00020000

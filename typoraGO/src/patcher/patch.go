@@ -7,20 +7,17 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 
 	"typoratool/src/asar"
 	"typoratool/src/fuses"
 	"typoratool/src/system"
 )
 
-var hkcu = syscall.Handle(syscall.HKEY_CURRENT_USER)
-
-// FindFirstRequire 等价于 JS 版的 content.match(/require\s*\([^)]*\)\s*;/):
+// FindFirstRequire 等价于正则 /require\s*\([^)]*\)\s*;/：
 // 找到第一个「完整语句」形式的 require(...); 并返回插入点（分号之后）。
 // 注意：launch.dist.js 开头是 `const fs=require("fs"),path=require("path")…`，
 // 那些 require 后面跟的是逗号而不是分号，正则不会命中；真正命中的是
-// `Module=require("module");` —— JS 版一直把注入代码放在这里，必须保持一致。
+// `Module=require("module");` —— 历史上 JS 脚本版一直把注入代码放在这里，保持一致。
 func FindFirstRequire(s string) (int, int) {
 	for i := 0; ; {
 		idx := strings.Index(s[i:], "require")
@@ -89,40 +86,29 @@ func InjectHook(launchPath string, ent Entity, debug bool) error {
 	return os.WriteFile(launchPath, []byte(content), 0o644)
 }
 
-// CleanTrialData 删除 Chromium 的试用期持久化数据（与 JS 版同一份清单）。
+// CleanTrialData 删除 Chromium 的试用期持久化数据（首次激活前清理一次）。
 func CleanTrialData() {
 	if TestMode {
 		return
 	}
 	base := filepath.Join(os.Getenv("APPDATA"), "Typora")
-	for _, name := range TrialDirs {
+	for _, name := range trialDirs {
 		_ = os.RemoveAll(filepath.Join(base, name))
 	}
-	for _, k := range TrialRegValues {
+	for _, k := range trialRegValues {
 		_ = system.RegDeleteValue(RegKey, k)
 	}
 }
 
-// TrialDirs 是试用态相关的 Chromium 存储目录名（%APPDATA%\Typora 下）。
-var TrialDirs = []string{
+// trialDirs 是试用态相关的 Chromium 存储目录名（%APPDATA%\Typora 下）。
+var trialDirs = []string{
 	"Local Storage", "Session Storage", "SharedStorage", "DIPS",
 	"Code Cache", "Cache", "GPUCache", "DawnGraphiteCache",
 	"DawnWebGPUCache", "Shared Dictionary", "Network",
 }
 
-// TrialRegValues 是试用态相关的注册表值（RegKey 下，只有进入试用态才会写）。
-var TrialRegValues = []string{"SLicense", "IDate", "TrialStart", "TDate", "FirstLaunch", "LaunchCount"}
-
-// HasTrialResidue 检测是否残留试用态（注册表试用键是否存在）。
-// 用途：绿色版启动器的「检测到才清」逻辑；脚本版激活前也可参考。
-func HasTrialResidue() bool {
-	for _, k := range TrialRegValues {
-		if _, ok := system.RegReadString(hkcu, RegKey, k); ok {
-			return true
-		}
-	}
-	return false
-}
+// trialRegValues 是试用态相关的注册表值（RegKey 下，只有进入试用态才会写）。
+var trialRegValues = []string{"SLicense", "IDate", "TrialStart", "TDate", "FirstLaunch", "LaunchCount"}
 
 // ApplyPatch 执行完整打补丁流程。log 用于向界面输出进度。
 func ApplyPatch(p Paths, mi MachineInfo, email string, log func(string)) error {

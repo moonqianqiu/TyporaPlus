@@ -26,14 +26,8 @@ const (
 	cCyan   = "\x1b[36m"
 )
 
-// 导出的颜色常量（调用方拼 Paint 用）。
-const (
-	ColorRed    = cRed
-	ColorGreen  = cGreen
-	ColorYellow = cYellow
-	ColorCyan   = cCyan
-	ColorDim    = cDim
-)
+// ColorCyan 导出给调用方拼 Paint 用（其余颜色只在包内使用）。
+const ColorCyan = cCyan
 
 // SetColor 开关彩色输出。
 func SetColor(on bool) { colorOn = on }

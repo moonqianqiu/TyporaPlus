@@ -1,9 +1,24 @@
 # Typora 1.14.10 授权链路逆向报告
 
-> 分析对象：`typora-patcher v1.0.6` 所依赖的 Typora 1.14.10（Windows x64）授权校验机制
+> 分析对象：Typora 1.14.10（Windows x64）的授权校验机制（typoratool 的完整逆向基线）
 > 分析方式：只读勘察——asar 归档解析、V8 字节码字符串表提取、PE 结构分析、注册表现状核对。**未修改任何发行文件。**
 > 分析日期：2026-11-01
-> 工具：Node.js（自写扫描脚本）、7-Zip 无关、无第三方逆向工具
+> 工具：Node.js（自写扫描脚本）、无第三方逆向工具
+
+---
+
+## 〇、复现方式
+
+同目录附带三个产物，用 Node.js（任意 22+ 版本）运行；两个脚本都是**只读**分析，不修改任何文件：
+
+| 文件 | 用途 | 用法 |
+|---|---|---|
+| `recon-license.js` | 解析 `app.asar`(.bak) 头、还原 `launch.dist.js`、扫描 jsc 字符串并输出授权锚点命中 | `node recon-license.js <Typora安装目录> [字符串表输出路径]` |
+| `main-node-recon.js` | 扫描 `main.node` 的导出面与内嵌密钥特征（§五 排除项验证） | `node main-node-recon.js <main.node 路径>` |
+| `jsc-strings.txt` | jsc 可打印字符串全量转储（1,859 条） | 文本文件，直接搜索 |
+
+前置条件：Typora 安装目录里有官方原件 —— `resources/app.asar.bak`（打完补丁后的一级备份）或未打补丁的 `resources/app.asar`，以及 `resources/app.asar.unpacked/main.node`。
+`recon-license.js` 不传输出路径时，字符串表写到系统临时目录 `%TEMP%\jsc-strings.txt`。
 
 ---
 
@@ -86,7 +101,7 @@ require("./atom.compiled.dist.jsc");
 - 1.14.10 实测返回 base64(`{"v":"win|1.14.10","i":"rxBwL7id6u","l":"DESKTOP-4DC7V5C | Htryone | Windows"}`)：
   - `i` = fingerprint（硬件指纹，参与本地比对）
   - `l` = deviceId（人读的设备名，**本地校验不比对**——分离变量实验证实）
-- 有复刻者声称 1.14.10 改成了 `{v,l,f,u}`；本机复测**不支持**该说法，`{v,i,l}` 仍有效（详见 DOC/COMPATIBILITY.md §1.5）。
+- 有复刻者声称 1.14.10 改成了 `{v,l,f,u}`；本机复测**不支持**该说法，`{v,i,l}` 仍有效（详见 [docs/TECHNICAL.md §3.2.5](../TECHNICAL.md)）。
 
 ### 3.3 license code 的本地校验（三层）
 
@@ -112,7 +127,7 @@ require("./atom.compiled.dist.jsc");
 1. **本地校验只比对 fingerprint**（`i` 字段），deviceId（`l`）不参与——分离变量实验证实；
 2. fingerprint 在运行时由注入代码调用 Typora 自己的 `license.machineCode` 接口取**本机真实值**，并缓存到注册表 `HKCU\Software\Typora\MFp` 供后续启动同步命中；
 3. 因此**烘焙进激活实体的 fingerprint 是什么根本不重要**——机器码整串都成了占位符，工具全自动生成。
-4. `publicDecrypt` 被 Hook 后不真验签，直接返回构造的实体（`typoraGO/src/patcher/hook.go` L186-190）：
+4. `publicDecrypt` 被 Hook 后不真验签，直接返回构造的实体（`typoraGO/src/patcher/hook.go` L185-190）：
 
 ```js
 crypto.publicDecrypt = function (key, buffer) {
@@ -160,8 +175,8 @@ crypto.publicDecrypt = function (key, buffer) {
 | 变动 | 概率 | 冲击 | 预案 |
 |---|---|---|---|
 | Electron 大版本升级 | 高（不受 Typora 控制） | fuses/V8/Node API 面变化 | 方案只依赖 `crypto`/`fs`/`net` 稳定 API；每次升级跑全套测试即可发现 |
-| 机器码字段变（`{v,i,l}` → 其它） | 中 | 自动生成的机器码字段不匹配 | 改 `patcher.AutoMachineCode` 的字段映射；症状与处置见 DOC/TROUBLESHOOTING.md |
-| 验签改纯在线强校验 | 低（离线优先设计与之矛盾） | 路线 1 失效 | 兜底：绿色版冻结 1.14.10（更新已拦截）+ `fax\typora-his\` 旧版母本；或购买正版（$14.99 买断 1.x） |
+| 机器码字段变（`{v,i,l}` → 其它） | 中 | 自动生成的机器码字段不匹配 | 改 `patcher.AutoMachineCode` 的字段映射；症状与处置见 [docs/TECHNICAL.md §4.2](../TECHNICAL.md) |
+| 验签改纯在线强校验 | 低（离线优先设计与之矛盾） | 路线 1 失效 | 兜底：回滚为官方原版并保留旧版安装包母本；或购买正版（$14.99 买断 1.x） |
 | 启用 `EnableEmbeddedAsarIntegrityValidation` fuse | 低 | 解包目录路线受影响 | fuse 本身在 exe 里仍可翻转；真启用时需重新评估 |
 
 ---
@@ -203,6 +218,6 @@ crypto.publicDecrypt = function (key, buffer) {
 
 ## 附录 D：分析过程存档
 
-- 全量字符串表：`%TEMP%\jsc-strings.txt`（1,859 条）
-- 侦察脚本：`%TEMP%\recon-license.js`、`%TEMP%\main-node-recon.js`
+- 全量字符串表：本目录 `jsc-strings.txt`（1,859 条）
+- 侦察脚本：本目录 `recon-license.js`、`main-node-recon.js`（用法见开头「复现方式」）
 - 关键否证记录：本机 Node 24.21.0 加载 jsc → `cachedDataRejected: true`（跨 V8 不可用）

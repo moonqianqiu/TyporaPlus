@@ -5,14 +5,16 @@ package main
 // 图形界面（业务层）：双击 exe 默认入口；控制台菜单加 --cli。
 // Win32 原语全部封装在 ui 包，本文件只做布局与业务接线。
 //
-// 布局（560x520）：
+// 布局（640x600）：
 //
-//	Typora 路径  [______________________ ▼]
+//	┌ 安装位置 ─────────────────────────────┐
+//	│ Typora 路径 [____________________] [浏览…] │
+//	└────────────────────────────────────────┘
 //	状态: 官方原版（未打补丁） · Typora 1.14.10
 //	[ 一键激活 ]  [ 回滚还原 ]  [ 刷新状态 ]  [ 使用教程 ]
-//	┌──────────── 日志区（只读）────────────┐
-//	│ · 自动检测到 Typora…                 │
-//	└──────────────────────────────────────┘
+//	┌──────────── 运行日志（只读）────────────┐
+//	│ · 自动检测到 Typora…                    │
+//	└────────────────────────────────────────┘
 //	机器码与邮箱自动处理，无需填写；详情点「使用教程」
 
 import (
@@ -26,7 +28,6 @@ import (
 	"time"
 
 	"typoratool/src/console"
-	"typoratool/src/fuses"
 	"typoratool/src/patcher"
 	"typoratool/src/system"
 	"typoratool/src/ui"
@@ -91,7 +92,7 @@ func dbg(step string) {
 
 func setupGUI() {
 	dbg("setupGUI: begin")
-	app, err := ui.NewApp("TyporaToolMainWnd", "Typora 激活工具  ·  Go 版", 640, 630, guiHandler)
+	app, err := ui.NewApp("TyporaToolMainWnd", "Typora 激活工具  ·  Go 版", 640, 600, guiHandler)
 	if err != nil {
 		dbg("setupGUI: NewApp failed " + err.Error())
 		console.Fail("创建窗口失败: " + err.Error())
@@ -106,35 +107,38 @@ func setupGUI() {
 	}
 
 	// ── 路径区（分组框里放标签 + 可编辑路径框 + 浏览按钮）────────
-	ctl("BUTTON", ui.StyleGroupBox, 14, 10, 612, 58, 1089)
+	ctl("BUTTON", ui.StyleGroupBox, 14, 12, 612, 60, 1089)
 	app.SetText(1089, " 安装位置 ")
-	ctl("STATIC", ui.StyleLabel, 30, 37, 92, 24, idcPathLabel)
+	ctl("STATIC", ui.StyleLabel, 30, 40, 92, 24, idcPathLabel)
 	app.SetText(idcPathLabel, "Typora 路径")
-	ctl("COMBOBOX", ui.StyleCombo, 126, 34, 392, 220, idcPathCombo)
-	ctl("BUTTON", ui.StyleButton, 526, 33, 88, 26, idcBrowse)
+	ctl("COMBOBOX", ui.StyleCombo, 126, 36, 392, 220, idcPathCombo)
+	ctl("BUTTON", ui.StyleOwnerButton, 526, 35, 88, 28, idcBrowse)
 	app.SetText(idcBrowse, "浏览…")
 
 	// ── 状态行 ──────────────────────────────────────────────
-	ctl("STATIC", ui.StyleLabel, 30, 80, 590, 24, idcStateLabel)
+	ctl("STATIC", ui.StyleLabel, 30, 84, 590, 24, idcStateLabel)
 
 	// ── 操作按钮（等宽等高，留出手感）─────────────────────────
-	ctl("BUTTON", ui.StyleDefaultButton, 14, 110, 148, 40, idcActivate)
+	ctl("BUTTON", ui.StyleOwnerButton, 14, 114, 148, 42, idcActivate)
 	app.SetText(idcActivate, "一键激活")
-	ctl("BUTTON", ui.StyleButton, 172, 110, 140, 40, idcRollback)
+	app.SetPrimaryButton(idcActivate)
+	ctl("BUTTON", ui.StyleOwnerButton, 172, 114, 140, 42, idcRollback)
 	app.SetText(idcRollback, "回滚还原")
-	ctl("BUTTON", ui.StyleButton, 322, 110, 140, 40, idcStatus)
+	ctl("BUTTON", ui.StyleOwnerButton, 322, 114, 140, 42, idcStatus)
 	app.SetText(idcStatus, "刷新状态")
-	ctl("BUTTON", ui.StyleButton, 472, 110, 140, 40, idcTutorial)
+	ctl("BUTTON", ui.StyleOwnerButton, 472, 114, 140, 42, idcTutorial)
 	app.SetText(idcTutorial, "使用教程")
 
 	// ── 日志区 ──────────────────────────────────────────────
-	ctl("BUTTON", ui.StyleGroupBox, 14, 162, 612, 378, 1088)
+	ctl("BUTTON", ui.StyleGroupBox, 14, 168, 612, 376, 1088)
 	app.SetText(1088, " 运行日志 ")
-	ctl("EDIT", ui.StyleLogEdit, 28, 188, 584, 340, idcLog)
+	ctl("EDIT", ui.StyleLogEdit, 28, 194, 584, 336, idcLog)
+	app.SetPanel(idcLog)
 
 	// ── 底部提示 ────────────────────────────────────────────
-	ctl("STATIC", ui.StyleLabel, 30, 548, 590, 22, idcHint)
+	ctl("STATIC", ui.StyleLabel, 30, 556, 590, 22, idcHint)
 	app.SetText(idcHint, "机器码与邮箱自动处理，无需填写；详情点「使用教程」")
+	app.SetMutedText(idcHint)
 	dbg("setupGUI: controls created")
 
 	app.Show()
@@ -168,10 +172,10 @@ func guiHandler(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) bool {
 		}
 		switch id {
 		case idcActivate:
-			onActivateClicked()
+			startAction(true)
 			return true
 		case idcRollback:
-			onRollbackClicked()
+			startAction(false)
 			return true
 		case idcStatus:
 			onStatusClicked()
@@ -212,15 +216,10 @@ func guiHandler(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) bool {
 		ui.Beep(0xFFFFFFFF)
 		return true
 	case 0x0002: // WM_DESTROY
-		user32PostQuit()
+		ui.PostQuit()
 		return true
 	}
 	return false
-}
-
-func user32PostQuit() {
-	// PostQuitMessage 由 ui 包的消息循环消费
-	ui.PostQuit()
 }
 
 // postMessage 异步投递（PostMessage + 消息表）：立即返回，不阻塞工作线程，
@@ -242,37 +241,25 @@ func setBusy(busy bool) {
 	guiApp.SetButtonsEnabled([]uintptr{idcActivate, idcRollback, idcStatus, idcPathCombo, idcTutorial, idcBrowse}, !busy)
 }
 
-func onActivateClicked() {
+// startAction 启动激活/回滚工作线程（两枚按钮逻辑完全相同，只有方向不同）。
+func startAction(activate bool) {
 	if !actionMutex.TryLock() {
 		return
 	}
 	defer actionMutex.Unlock()
 	setBusy(true)
-	guiApp.AppendText(idcLog, "── 开始激活 ──")
+	if activate {
+		guiApp.AppendText(idcLog, "── 开始激活 ──")
+	} else {
+		guiApp.AppendText(idcLog, "── 开始回滚 ──")
+	}
 	go func() {
 		defer func() {
 			if r := recover(); r != nil {
 				postFailed(fmt.Sprintf("内部错误: %v", r))
 			}
 		}()
-		runAction(true)
-	}()
-}
-
-func onRollbackClicked() {
-	if !actionMutex.TryLock() {
-		return
-	}
-	defer actionMutex.Unlock()
-	setBusy(true)
-	guiApp.AppendText(idcLog, "── 开始回滚 ──")
-	go func() {
-		defer func() {
-			if r := recover(); r != nil {
-				postFailed(fmt.Sprintf("内部错误: %v", r))
-			}
-		}()
-		runAction(false)
+		runAction(activate)
 	}()
 }
 
@@ -283,20 +270,20 @@ func onStatusClicked() {
 			postProgress(err.Error())
 			return
 		}
-		postProgress("状态: " + p.Describe())
-		if ver := patcher.ReadTyporaVersion(p); ver != "" {
-			postProgress("版本: Typora " + ver)
+		s := inspect(p)
+		postProgress("状态: " + s.Describe)
+		if s.Version != "" {
+			postProgress("版本: Typora " + s.Version)
 		}
-		if st, err := fuses.OnlyLoadAppFromAsarState(p.Exe); err == nil {
-			if st == '0' {
+		if s.FuseKnown {
+			if s.FuseState == '0' {
 				postProgress("保险丝 OnlyLoadAppFromAsar: 关闭（已打补丁）")
 			} else {
 				postProgress("保险丝 OnlyLoadAppFromAsar: 开启（原版）")
 			}
 		}
-		if patcher.Exists(p.LaunchDist) {
-			b, _ := os.ReadFile(p.LaunchDist)
-			if strings.Contains(string(b), patcher.InjectedMarker) {
+		if s.HasInject {
+			if s.Injected {
 				postProgress("注入代码: 已注入")
 			} else {
 				postProgress("注入代码: 未注入")
@@ -348,28 +335,12 @@ func runAction(activate bool) {
 			postFailed(err.Error())
 			return
 		}
-		// 全自动：机器码/邮箱（缓存优先，缺了自动生成）
-		var mi patcher.MachineInfo
-		mc := c.MachineCode
-		if mc != "" {
-			if m, err := patcher.DecodeMachineCode(mc); err == nil {
-				mi = m
-			}
+		// 全自动：机器码/邮箱（缓存优先，缺了自动生成）—— 与 --activate 共用 resolveActivation
+		mi, email, err := resolveActivation(p, &c)
+		if err != nil {
+			postFailed(err.Error())
+			return
 		}
-		if mi.I == "" {
-			_, mi, err = patcher.AutoMachineCode(p)
-			if err != nil {
-				postFailed("自动生成机器码失败: " + err.Error())
-				return
-			}
-		}
-		email := c.Email
-		if email == "" {
-			email = patcher.AutoEmail()
-		}
-		c.MachineCode = mc
-		c.Email = email
-		_ = patcher.SaveCache(c)
 		postProgress(fmt.Sprintf("目标: %s", p.Root))
 		err = patcher.ApplyPatch(p, mi, email, func(s string) { postProgress(s) })
 		if err != nil {
@@ -435,6 +406,7 @@ func showTutorial() {
 			return
 		}
 		app.Control("EDIT", ui.StyleLogEdit, ui.S(12), ui.S(12), ui.S(722), ui.S(598), 2001)
+		app.SetPanel(2001)
 		// Win32 多行 EDIT 只认 \r\n，纯 \n 会被显示成一行，必须先转换
 		app.SetText(2001, toCRLF(tutorialText))
 		app.Show()

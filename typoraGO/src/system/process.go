@@ -5,6 +5,7 @@ package system
 
 import (
 	"fmt"
+	"strings"
 	"syscall"
 	"unsafe"
 )
@@ -51,33 +52,13 @@ func FindProcesses(exeName string) []uint32 {
 	var out []uint32
 	r, _, _ := procProcess32FirstW.Call(snap, uintptr(unsafe.Pointer(&pe)))
 	for r != 0 {
-		if EqualFoldASCII(syscall.UTF16ToString(pe.ExeFile[:]), exeName) {
+		if strings.EqualFold(syscall.UTF16ToString(pe.ExeFile[:]), exeName) {
 			out = append(out, pe.ProcessID)
 		}
 		pe.Size = uint32(unsafe.Sizeof(pe))
 		r, _, _ = procProcess32NextW.Call(snap, uintptr(unsafe.Pointer(&pe)))
 	}
 	return out
-}
-
-// EqualFoldASCII 不区分大小写的 ASCII 比较。
-func EqualFoldASCII(a, b string) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := 0; i < len(a); i++ {
-		ca, cb := a[i], b[i]
-		if 'A' <= ca && ca <= 'Z' {
-			ca += 'a' - 'A'
-		}
-		if 'A' <= cb && cb <= 'Z' {
-			cb += 'a' - 'A'
-		}
-		if ca != cb {
-			return false
-		}
-	}
-	return true
 }
 
 // KillProcesses 结束所有同名进程，返回结束的个数。

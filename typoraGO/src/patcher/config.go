@@ -1,10 +1,7 @@
 package patcher
 
 // 配置缓存：%USERPROFILE%\.typoratool.json
-//
-// 与 typora_crack.js 的 ~/.typora_crack_config.json 分开存：
-// 两个工具可以并存，互不覆盖对方的缓存。
-// 只存路径、机器码、邮箱这类非敏感信息（邮箱按用户要求留存以便「自动填充」）。
+// 只存路径、机器码、邮箱这类非敏感信息（邮箱留存以便「自动填充」）。
 
 import (
 	"encoding/json"

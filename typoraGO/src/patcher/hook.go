@@ -1,15 +1,14 @@
 package patcher
 
-// 注入模板：与 typora_crack.js（v1.0.6）里的 getInsertCode 逐段对应，
-// 只把 JS 模板字面量里多一层的转义还原成最终写进 launch.dist.js 的代码。
-// 改这里等于改补丁行为，改完必须跑 parity_test（与仓库 JS 版逐字节比对）。
+// 注入模板：最终写进 launch.dist.js 的那段 JS 代码。
+// 改这里等于改补丁行为，模板内容与注入位置变动后必须实机验证 typora.log 出现 [L] pass。
 
 import (
 	"encoding/json"
 	"strings"
 )
 
-// entityJSON 生成与 JS 版 JSON.stringify(ACT_ENTITY) 等价的对象文本。
+// entityJSON 生成激活实体 JSON（字段顺序固定：deviceId/fingerprint/email/license/version/date/type）。
 func entityJSON(e Entity) string {
 	type ordered struct {
 		DeviceID    string `json:"deviceId"`

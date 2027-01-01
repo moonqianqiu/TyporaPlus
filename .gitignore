@@ -1,27 +1,15 @@
-node_modules/
-.workbuddy/
-.DSH/
-fax/
-# green build folder: the Typora payload and build artifacts stay out of git,
-# but the hand-written entry/notice files ARE source and must be tracked.
-green-test/*
-!green-test/START-Typora.bat
-!green-test/SETUP.bat
-!green-test/README-先看我.txt
-!green-test/使用说明.md
-AItyporapojietmptypora-profile/
-无标题.txt
+# 压缩包 / 发行产物
 *.7z
-# throwaway scratch (temp scripts / notes / probes) - never commit these
-tmp/
-tmp_*
-# 宣传视频工程：Remotion 依赖（856MB）+ 成片 + 素材，不进仓库
-video/
+dist/
+
 # Go 版工具：编译产物与测试文件不进仓库（源码 typoraGO/ 正常跟踪）
 typoraGO/*.exe
 typoraGO/**/*_test.go
-# 本地构建的发行二进制（Release 走 GitHub 上传，不进 git）
-dist/
-# Windows junk
+
+# 临时草稿（临时脚本 / 笔记 / 探针），不进仓库
+tmp/
+tmp_*
+
+# Windows 系统文件
 Thumbs.db
 desktop.ini

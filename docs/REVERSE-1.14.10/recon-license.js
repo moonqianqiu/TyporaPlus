@@ -1,12 +1,27 @@
-// 逆向勘察 1.14.10 的授权校验链路（只读分析，不改任何文件）
+// 逆向勘察 Typora 1.14.10 的授权校验链路（只读分析，不改任何文件）
+// 用法: node recon-license.js <Typora安装目录> [字符串表输出路径]
+// 例:   node recon-license.js "D:\Apps\Typora"
 // 产物：还原 launch.dist.js + jsc 里的字符串证据，画出调用关系
 const fs = require("fs");
 const path = require("path");
 
-const APP = process.env.APP_DIR || "D:/Apps/Typora/resources/app.bak";
+if (process.argv.length < 3) {
+  console.error("用法: node recon-license.js <Typora安装目录> [字符串表输出路径]");
+  console.error('例:   node recon-license.js "D:\\Apps\\Typora"');
+  process.exit(1);
+}
+const typoraDir = process.argv[2];
+const resources = path.join(typoraDir, "resources");
+// 优先读已打补丁后的备份 app.asar.bak，没有就读官方原版 app.asar
+const candidates = [path.join(resources, "app.asar.bak"), path.join(resources, "app.asar")];
+const asarPath = candidates.find((p) => fs.existsSync(p));
+if (!asarPath) {
+  console.error("找不到官方原件：" + candidates.join(" 或 "));
+  process.exit(1);
+}
+console.log("分析对象:", asarPath);
 
 // ---------- 1. 解析 asar 头（原始归档，未打补丁的官方原件） ----------
-const asarPath = "D:/Apps/Typora/resources/app.asar.bak";
 const fd = fs.openSync(asarPath, "r");
 const pre = Buffer.alloc(8);
 fs.readSync(fd, pre, 0, 8, 0);
@@ -93,7 +108,7 @@ for (const s of strs) {
 }
 
 // ---------- 5. 把字符串证据按出现顺序写文件，供细读 ----------
-const dump = path.join(process.env.TEMP || ".", "jsc-strings.txt");
+const dump = process.argv[3] || path.join(process.env.TEMP || ".", "jsc-strings.txt");
 fs.writeFileSync(dump, strs.join("\n"), "utf8");
 console.log("\n全部字符串已写入:", dump, "(", strs.length, "条 )");
 fs.closeSync(fd);

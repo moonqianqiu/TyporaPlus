@@ -1,6 +1,25 @@
-// main.node 导出面分析：从字符串表找 NAPI 属性注册用的方法名
+// main.node 导出面分析：从字符串表找 NAPI 属性注册用的方法名（只读）
+// 用法: node main-node-recon.js <main.node 路径> 或 <Typora安装目录>
+// 例:   node main-node-recon.js "D:\Apps\Typora"
 const fs = require("fs");
-const b = fs.readFileSync("D:/Apps/Typora/resources/app.asar.unpacked/main.node");
+const path = require("path");
+
+if (process.argv.length < 3) {
+  console.error("用法: node main-node-recon.js <main.node 路径 | Typora安装目录>");
+  console.error('例:   node main-node-recon.js "D:\\Apps\\Typora"');
+  process.exit(1);
+}
+let target = process.argv[2];
+if (fs.existsSync(target) && fs.statSync(target).isDirectory()) {
+  target = path.join(target, "resources", "app.asar.unpacked", "main.node");
+}
+if (!fs.existsSync(target)) {
+  console.error("找不到 main.node:", target);
+  process.exit(1);
+}
+console.log("分析对象:", target);
+
+const b = fs.readFileSync(target);
 const strs = [];
 let cur = [];
 for (let i = 0; i < b.length; i++) {

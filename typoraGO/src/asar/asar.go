@@ -104,8 +104,8 @@ func (a *Archive) Close() error {
 	return nil
 }
 
-// UnpackedPath 返回归档对应的 *.unpacked 目录。
-func (a *Archive) UnpackedPath() string { return a.path + ".unpacked" }
+// unpackedPath 返回归档对应的 *.unpacked 目录。
+func (a *Archive) unpackedPath() string { return a.path + ".unpacked" }
 
 // Lookup 按相对路径找条目。
 func (a *Archive) Lookup(rel string) *Entry {
@@ -168,7 +168,7 @@ func (a *Archive) extractFile(rel string, e *Entry, dest string) error {
 	}
 	var src io.Reader
 	if e.Unpacked {
-		f, err := os.Open(filepath.Join(a.UnpackedPath(), rel))
+		f, err := os.Open(filepath.Join(a.unpackedPath(), rel))
 		if err != nil {
 			return err
 		}
@@ -201,7 +201,7 @@ func (a *Archive) ReadFile(rel string) ([]byte, error) {
 		return nil, fmt.Errorf("归档内没有 %s", rel)
 	}
 	if e.Unpacked {
-		return os.ReadFile(filepath.Join(a.UnpackedPath(), rel))
+		return os.ReadFile(filepath.Join(a.unpackedPath(), rel))
 	}
 	off := int64(0)
 	if e.Offset != "" {
