@@ -1,6 +1,6 @@
 // Package ui 封装本项目用到的 Win32 控件与窗口原语（纯 syscall，零第三方依赖）。
 // 业务代码只跟 App / Control 打交道，不直接碰 Win32 常量。
-// 按钮统一走 owner-draw 自绘（圆角、悬停/按下/禁用三态配色），窗口与标签背景统一走浅色调色板。
+// 背景卡片、按钮与复选框统一走 GDI 自绘（圆角、按下/禁用等状态配色），避免原生控件的复古观感。
 package ui
 
 import (
@@ -49,6 +49,8 @@ const (
 	cbsAutoH    = 0x0040
 
 	wmSetText     = 0x000C
+	wmPaint       = 0x000F
+	wmEraseBkgnd  = 0x0014
 	wmSetFont     = 0x0030
 	wmNcDestroy   = 0x0082
 	wmCommand     = 0x0111
@@ -69,7 +71,12 @@ const (
 	odsSelected = 0x0001 // 按钮处于按下状态
 	odsDisabled = 0x0004 // 按钮被禁用
 
+	orCopy    = 0x00CC0020
+	cfUnicode = 13
+	gmemMove  = 0x0002
+
 	dtCenter     = 0x0001
+	dtRight      = 0x0002
 	dtVCenter    = 0x0004
 	dtSingleLine = 0x0020
 
@@ -83,17 +90,30 @@ const (
 // ---- 调色板（COLORREF = 0x00BBGGRR）----
 
 const (
-	colorBg             uintptr = 0x00FAF7F5 // 窗口/标签背景 #F5F7FA
-	colorPanel          uintptr = 0x00FFFFFF // 日志区/输入区白底
-	colorText           uintptr = 0x00271811 // 正文 #111827
-	colorTextMuted      uintptr = 0x008B7464 // 次要文字 #64748B
-	colorBorder         uintptr = 0x00E3DBD5 // 次要按钮/输入框描边 #D5DBE3
-	colorAccent         uintptr = 0x00EB6325 // 强调按钮底色 #2563EB
-	colorAccentPressed  uintptr = 0x00D84E1D // 强调按钮按下 #1D4ED8
-	colorAccentDisabled uintptr = 0x00F5C1A9 // 强调按钮禁用 #A9C1F5
-	colorOnAccent       uintptr = 0x00FFFFFF // 强调按钮文字
-	colorBtnPressedBg   uintptr = 0x00F7F2EE // 次要按钮按下底色 #EEF2F7
-	colorBtnDisabledBg  uintptr = 0x00F9F5F1 // 次要按钮禁用底色 #F1F5F9
+	ColorBg             uintptr = 0x00FAF5F2 // #F2F5FA 窗口背景
+	ColorCard           uintptr = 0x00FFFFFF // #FFFFFF 卡片/输入区
+	ColorText           uintptr = 0x002A170F // #0F172A 正文
+	ColorMuted          uintptr = 0x008B7464 // #64748B 次要文字
+	ColorBorder         uintptr = 0x00F0E8E2 // #E2E8F0 卡片描边
+	ColorInputBorder    uintptr = 0x00E1D5CB // #CBD5E1 输入框描边
+	ColorAccent         uintptr = 0x00EB6325 // #2563EB 强调色
+	ColorAccentPressed  uintptr = 0x00D84E1D // #1D4ED8 强调按下
+	ColorAccentDisabled uintptr = 0x00F5C1A9 // #A9C1F5 强调禁用
+	ColorAccentSoft     uintptr = 0x00FFF1E6 // #E6F1FF 强调浅底
+	ColorOnAccent       uintptr = 0x00FFFFFF // #FFFFFF 强调文字
+	ColorSoft           uintptr = 0x00F7F2EE // #EEF2F7 次级按钮
+	ColorSoftPressed    uintptr = 0x00F0E8E2 // #E2E8F0 次级按下
+	ColorSoftDisabled   uintptr = 0x00F9F5F1 // #F1F5F9 次级禁用
+	ColorShadow         uintptr = 0x00F3EBE6 // #E6EBF3 卡片阴影
+	ColorSeparator      uintptr = 0x00F7F2EE // #EEF2F7 分隔线
+)
+
+const (
+	colorBg     = ColorBg
+	colorPanel  = ColorCard
+	colorText   = ColorText
+	colorBorder = ColorBorder
+	colorAccent = ColorAccent
 )
 
 var (
@@ -153,6 +173,21 @@ var (
 	pInvalidateRect   = user32.NewProc("InvalidateRect")
 	pMoveToEx         = gdi32.NewProc("MoveToEx")
 	pLineTo           = gdi32.NewProc("LineTo")
+	pBeginPaint       = user32.NewProc("BeginPaint")
+	pEndPaint         = user32.NewProc("EndPaint")
+	pFillRect         = user32.NewProc("FillRect")
+	pCreateCompatDC   = gdi32.NewProc("CreateCompatibleDC")
+	pCreateCompatBmp  = gdi32.NewProc("CreateCompatibleBitmap")
+	pBitBlt           = gdi32.NewProc("BitBlt")
+	pDeleteDC         = gdi32.NewProc("DeleteDC")
+	pOpenClipboard    = user32.NewProc("OpenClipboard")
+	pEmptyClipboard   = user32.NewProc("EmptyClipboard")
+	pCloseClipboard   = user32.NewProc("CloseClipboard")
+	pSetClipboardData = user32.NewProc("SetClipboardData")
+	pGlobalAlloc      = k32.NewProc("GlobalAlloc")
+	pGlobalLock       = k32.NewProc("GlobalLock")
+	pGlobalUnlock     = k32.NewProc("GlobalUnlock")
+	pGlobalFree       = k32.NewProc("GlobalFree")
 
 	// DPI 相关
 	pSetProcessDpiAwarenessContext = user32.NewProc("SetProcessDpiAwarenessContext")
@@ -266,6 +301,42 @@ type drawItemStruct struct {
 
 type rect struct{ Left, Top, Right, Bottom int32 }
 
+type paintStruct struct {
+	Hdc       syscall.Handle
+	RcPaint   rect
+	Erase     uint32
+	Restore   uint32
+	IncUpdate uint32
+	Reserved  [32]byte
+}
+
+// Shape 是主窗口背景上的自绘圆角矩形（卡片、输入框外框、分隔线等）。
+// 坐标均为 96 DPI 设计尺寸。
+type Shape struct {
+	X, Y, W, H int32
+	Radius     int32
+	Fill       uintptr
+	Border     uintptr
+	Shadow     bool
+}
+
+// BackdropText 是主窗口背景上直接绘制的文字（Logo 字母、角标等）。
+type BackdropText struct {
+	Text  string
+	X, Y  int32
+	W, H  int32
+	Px    int32
+	Bold  bool
+	Color uintptr
+	Align uint32
+}
+
+const (
+	AlignLeft   uint32 = dtVCenter | dtSingleLine
+	AlignCenter uint32 = dtCenter | dtVCenter | dtSingleLine
+	AlignRight  uint32 = dtRight | dtVCenter | dtSingleLine
+)
+
 func w16(s string) *uint16 {
 	p, _ := syscall.UTF16PtrFromString(s)
 	return p
@@ -291,11 +362,15 @@ type App struct {
 
 	// 自绘与配色状态（均以控件句柄为键）
 	ownerBtns  map[syscall.Handle]bool
-	primary    map[syscall.Handle]bool
+	btnKinds   map[syscall.Handle]uint8
 	checkBoxes map[syscall.Handle]bool
 	checks     map[syscall.Handle]bool
 	panels     map[syscall.Handle]bool
 	textColors map[syscall.Handle]uintptr
+
+	// 主窗口自绘背景（卡片、分隔线与品牌元素）
+	shapes []Shape
+	texts  []BackdropText
 }
 
 func init() {
@@ -375,7 +450,7 @@ func NewApp(class, title string, width, height int32, handler Handler) (*App, er
 		fonts:      map[fontSpec]uintptr{},
 		items:      map[uintptr]syscall.Handle{},
 		ownerBtns:  map[syscall.Handle]bool{},
-		primary:    map[syscall.Handle]bool{},
+		btnKinds:   map[syscall.Handle]uint8{},
 		checkBoxes: map[syscall.Handle]bool{},
 		checks:     map[syscall.Handle]bool{},
 		panels:     map[syscall.Handle]bool{},
@@ -467,6 +542,15 @@ func (a *App) fontFor(px int32, bold bool) uintptr {
 // lp 是 Windows 原样传入的 lParam 指针（WM_DRAWITEM 时为 DRAWITEMSTRUCT*），仅在回调期间读取。
 func (a *App) intercept(msg uint32, wp uintptr, lp unsafe.Pointer) (uintptr, bool) {
 	switch msg {
+	case wmPaint:
+		if len(a.shapes) > 0 || len(a.texts) > 0 {
+			a.paintBackdrop()
+			return 0, true
+		}
+	case wmEraseBkgnd:
+		if len(a.shapes) > 0 || len(a.texts) > 0 {
+			return 1, true
+		}
 	case wmDrawItem:
 		dis := (*drawItemStruct)(lp)
 		if dis != nil {
@@ -475,7 +559,7 @@ func (a *App) intercept(msg uint32, wp uintptr, lp unsafe.Pointer) (uintptr, boo
 				return 1, true
 			}
 			if a.ownerBtns[dis.hwndItem] {
-				drawOwnerButton(dis, a.primary[dis.hwndItem])
+				drawOwnerButton(dis, a.btnKinds[dis.hwndItem])
 				return 1, true
 			}
 		}
@@ -489,9 +573,13 @@ func (a *App) intercept(msg uint32, wp uintptr, lp unsafe.Pointer) (uintptr, boo
 	case wmCtlColorStatic, wmCtlColorEdit:
 		return a.ctlColor(syscall.Handle(wp), syscall.Handle(lp)), true
 	case wmCtlColorBtn:
-		// 分组框/自绘控件背景与窗口一致
-		pSetBkColor.Call(wp, colorBg)
-		return bgBrush, true
+		// 自绘按钮/复选框背景：卡片内的控件用白底，其余与窗口背景一致
+		bg, br := colorBg, bgBrush
+		if a.panels[syscall.Handle(lp)] {
+			bg, br = colorPanel, panelBrush
+		}
+		pSetBkColor.Call(wp, bg)
+		return br, true
 	}
 	return 0, false
 }
@@ -511,25 +599,163 @@ func (a *App) ctlColor(hdc, hwnd syscall.Handle) uintptr {
 	return br
 }
 
-// drawOwnerButton 按按钮角色（强调/次要）与状态（正常/按下/禁用）自绘圆角按钮。
-func drawOwnerButton(dis *drawItemStruct, primary bool) {
+// SetBackdrop 配置主窗口背景自绘内容（卡片、输入框外框、分隔线与品牌元素）。
+func (a *App) SetBackdrop(shapes []Shape, texts []BackdropText) {
+	a.shapes = append(a.shapes[:0], shapes...)
+	a.texts = append(a.texts[:0], texts...)
+}
+
+// paintBackdrop 用内存 DC 双缓冲绘制背景、卡片和背景文字，避免闪烁。
+func (a *App) paintBackdrop() {
+	var ps paintStruct
+	hdc, _, _ := pBeginPaint.Call(uintptr(a.Hwnd), uintptr(unsafe.Pointer(&ps)))
+	if hdc == 0 {
+		return
+	}
+	defer pEndPaint.Call(uintptr(a.Hwnd), uintptr(unsafe.Pointer(&ps)))
+
+	var rc rect
+	pGetClientRect.Call(uintptr(a.Hwnd), uintptr(unsafe.Pointer(&rc)))
+	w, h := rc.Right, rc.Bottom
+	if w <= 0 || h <= 0 {
+		return
+	}
+	mem, _, _ := pCreateCompatDC.Call(hdc)
+	bmp, _, _ := pCreateCompatBmp.Call(hdc, uintptr(w), uintptr(h))
+	if mem == 0 || bmp == 0 {
+		return
+	}
+	oldBmp, _, _ := pSelectObject.Call(mem, bmp)
+	defer func() {
+		pSelectObject.Call(mem, oldBmp)
+		pDeleteObject.Call(bmp)
+		pDeleteDC.Call(mem)
+	}()
+
+	// 整体背景
+	bgBr, _, _ := pCreateSolidBrush.Call(ColorBg)
+	fill := rect{0, 0, w, h}
+	pFillRect.Call(mem, uintptr(unsafe.Pointer(&fill)), bgBr)
+	pDeleteObject.Call(bgBr)
+
+	drawTopAccent(mem, uintptr(w))
+
+	for _, sh := range a.shapes {
+		drawShape(mem, sh)
+	}
+	for _, t := range a.texts {
+		a.drawBackdropText(mem, t)
+	}
+
+	pBitBlt.Call(hdc, 0, 0, uintptr(w), uintptr(h), mem, 0, 0, orCopy)
+}
+
+func drawTopAccent(hdc, width uintptr) {
+	const bands = 96
+	height := uintptr(S(3))
+	if height == 0 {
+		height = 1
+	}
+	for i := uintptr(0); i < bands; i++ {
+		x0 := width * i / bands
+		x1 := width * (i + 1) / bands
+		if x1 <= x0 {
+			continue
+		}
+		t := float64(i) / float64(bands-1)
+		r := uint8(37 + (6-37)*t)
+		g := uint8(99 + (182-99)*t)
+		b := uint8(235 + (212-235)*t)
+		br, _, _ := pCreateSolidBrush.Call(uintptr(r) | uintptr(g)<<8 | uintptr(b)<<16)
+		rc := rect{int32(x0), 0, int32(x1), int32(height)}
+		pFillRect.Call(hdc, uintptr(unsafe.Pointer(&rc)), br)
+		pDeleteObject.Call(br)
+	}
+}
+
+func drawShape(hdc uintptr, sh Shape) {
+	x, y, w, h := S(sh.X), S(sh.Y), S(sh.W), S(sh.H)
+	if w <= 0 || h <= 0 {
+		return
+	}
+	r := rect{x, y, x + w, y + h}
+	if sh.Shadow {
+		sr := r
+		sr.Top += S(3)
+		sr.Bottom += S(3)
+		fillRoundRect(hdc, sr, S(sh.Radius), ColorShadow, ColorShadow)
+	}
+	fill := sh.Fill
+	if fill == 0 {
+		fill = ColorCard
+	}
+	border := sh.Border
+	if border == 0 {
+		border = fill
+	}
+	fillRoundRect(hdc, r, S(sh.Radius), fill, border)
+}
+
+func fillRoundRect(hdc uintptr, r rect, radius int32, fill, border uintptr) {
+	br, _, _ := pCreateSolidBrush.Call(fill)
+	pen, _, _ := pCreatePen.Call(psSolid, 1, border)
+	oldBr, _, _ := pSelectObject.Call(hdc, br)
+	oldPen, _, _ := pSelectObject.Call(hdc, pen)
+	if radius <= 0 {
+		pFillRect.Call(hdc, uintptr(unsafe.Pointer(&r)), br)
+	} else {
+		d := uintptr(radius * 2)
+		pRoundRect.Call(hdc, uintptr(r.Left), uintptr(r.Top), uintptr(r.Right), uintptr(r.Bottom), d, d)
+	}
+	pSelectObject.Call(hdc, oldBr)
+	pSelectObject.Call(hdc, oldPen)
+	pDeleteObject.Call(br)
+	pDeleteObject.Call(pen)
+}
+
+func (a *App) drawBackdropText(hdc uintptr, t BackdropText) {
+	f := a.fontFor(t.Px, t.Bold)
+	if f == 0 {
+		return
+	}
+	old, _, _ := pSelectObject.Call(hdc, f)
+	pSetBkMode.Call(hdc, bkTransparent)
+	pSetTextColor.Call(hdc, t.Color)
+	rc := rect{S(t.X), S(t.Y), S(t.X + t.W), S(t.Y + t.H)}
+	align := t.Align
+	if align == 0 {
+		align = AlignLeft
+	}
+	pDrawTextW.Call(hdc, uintptr(unsafe.Pointer(w16(t.Text))), ^uintptr(0),
+		uintptr(unsafe.Pointer(&rc)), uintptr(align))
+	pSelectObject.Call(hdc, old)
+}
+
+// drawOwnerButton 按按钮角色与状态（正常/按下/禁用）自绘圆角按钮。
+func drawOwnerButton(dis *drawItemStruct, kind uint8) {
 	disabled := dis.itemState&odsDisabled != 0
 	pressed := dis.itemState&odsSelected != 0
 
 	var bg, border, fg uintptr
 	switch {
-	case primary && disabled:
-		bg, border, fg = colorAccentDisabled, colorAccentDisabled, colorOnAccent
-	case primary && pressed:
-		bg, border, fg = colorAccentPressed, colorAccentPressed, colorOnAccent
-	case primary:
-		bg, border, fg = colorAccent, colorAccent, colorOnAccent
+	case kind == ButtonPrimary && disabled:
+		bg, border, fg = ColorAccentDisabled, ColorAccentDisabled, ColorOnAccent
+	case kind == ButtonPrimary && pressed:
+		bg, border, fg = ColorAccentPressed, ColorAccentPressed, ColorOnAccent
+	case kind == ButtonPrimary:
+		bg, border, fg = ColorAccent, ColorAccent, ColorOnAccent
+	case kind == ButtonGhost && disabled:
+		bg, border, fg = ColorCard, ColorCard, ColorMuted
+	case kind == ButtonGhost && pressed:
+		bg, border, fg = ColorSoft, ColorSoft, ColorText
+	case kind == ButtonGhost:
+		bg, border, fg = ColorCard, ColorCard, ColorMuted
 	case disabled:
-		bg, border, fg = colorBtnDisabledBg, colorBtnPressedBg, colorTextMuted
+		bg, border, fg = ColorSoftDisabled, ColorSoftDisabled, ColorMuted
 	case pressed:
-		bg, border, fg = colorBtnPressedBg, colorBorder, colorText
+		bg, border, fg = ColorSoftPressed, ColorSoftPressed, ColorText
 	default:
-		bg, border, fg = colorPanel, colorBorder, colorText
+		bg, border, fg = ColorSoft, ColorSoft, ColorText
 	}
 
 	br, _, _ := pCreateSolidBrush.Call(bg)
@@ -537,8 +763,8 @@ func drawOwnerButton(dis *drawItemStruct, primary bool) {
 	oldBr, _, _ := pSelectObject.Call(uintptr(dis.hDC), br)
 	oldPen, _, _ := pSelectObject.Call(uintptr(dis.hDC), pen)
 	r := dis.rcItem
-	// 内缩 1px 让 1px 描边完整落在控件矩形内
-	round := uintptr(S(12))
+	// 内缩 1px 让 1px 描边完整落在控件矩形内；RoundRect 的椭圆宽高是圆角直径
+	round := uintptr(S(20))
 	pRoundRect.Call(uintptr(dis.hDC),
 		uintptr(r.Left+1), uintptr(r.Top+1), uintptr(r.Right-1), uintptr(r.Bottom-1), round, round)
 	pSelectObject.Call(uintptr(dis.hDC), oldBr)
@@ -568,13 +794,13 @@ func drawOwnerCheckBox(dis *drawItemStruct, checked bool) {
 	left := r.Left + S(2)
 	top := r.Top + (r.Bottom-r.Top-box)/2
 
-	border, bg := colorBorder, colorPanel
+	border, bg := ColorInputBorder, ColorCard
 	if checked {
-		bg = colorAccent
-		border = colorAccent
+		bg = ColorAccent
+		border = ColorAccent
 		if disabled {
-			bg = colorAccentDisabled
-			border = colorAccentDisabled
+			bg = ColorAccentDisabled
+			border = ColorAccentDisabled
 		}
 	}
 	br, _, _ := pCreateSolidBrush.Call(bg)
@@ -583,14 +809,14 @@ func drawOwnerCheckBox(dis *drawItemStruct, checked bool) {
 	oldPen, _, _ := pSelectObject.Call(uintptr(hdc), pen)
 	pRoundRect.Call(uintptr(hdc),
 		uintptr(left), uintptr(top), uintptr(left+box), uintptr(top+box),
-		uintptr(S(8)), uintptr(S(8)))
+		uintptr(S(10)), uintptr(S(10)))
 	pSelectObject.Call(uintptr(hdc), oldBr)
 	pSelectObject.Call(uintptr(hdc), oldPen)
 	pDeleteObject.Call(br)
 	pDeleteObject.Call(pen)
 
 	if checked {
-		checkPen, _, _ := pCreatePen.Call(psSolid, uintptr(maxInt32(2, S(2))), colorOnAccent)
+		checkPen, _, _ := pCreatePen.Call(psSolid, uintptr(maxInt32(2, S(2))), ColorOnAccent)
 		old, _, _ := pSelectObject.Call(uintptr(hdc), checkPen)
 		pMoveToEx.Call(uintptr(hdc), uintptr(left+S(4)), uintptr(top+S(9)), 0)
 		pLineTo.Call(uintptr(hdc), uintptr(left+S(8)), uintptr(top+S(13)))
@@ -603,7 +829,7 @@ func drawOwnerCheckBox(dis *drawItemStruct, checked bool) {
 	textRect.Left = left + box + S(8)
 	fg := colorText
 	if disabled {
-		fg = colorTextMuted
+		fg = ColorMuted
 	}
 	pSetBkMode.Call(uintptr(hdc), bkTransparent)
 	pSetTextColor.Call(uintptr(hdc), fg)
@@ -650,10 +876,20 @@ func (a *App) Control(class string, styleExtra uintptr, x, y, width, height int3
 	return syscall.Handle(h)
 }
 
+// 按钮视觉角色（owner-draw 自绘）。
+const (
+	ButtonSecondary uint8 = iota
+	ButtonPrimary
+	ButtonGhost
+)
+
 // SetPrimaryButton 把按钮设为强调按钮（主色实心，用于「一键激活」）。
-func (a *App) SetPrimaryButton(id uintptr) {
+func (a *App) SetPrimaryButton(id uintptr) { a.SetButtonVariant(id, ButtonPrimary) }
+
+// SetButtonVariant 设置按钮视觉角色（主按钮/次级按钮/文字按钮）。
+func (a *App) SetButtonVariant(id uintptr, kind uint8) {
 	if h := a.Get(id); h != 0 {
-		a.primary[h] = true
+		a.btnKinds[h] = kind
 	}
 }
 
@@ -713,7 +949,7 @@ func (a *App) SetPanel(id uintptr) {
 // SetMutedText 把标签文字设为次要灰色（底部提示等）。
 func (a *App) SetMutedText(id uintptr) {
 	if h := a.Get(id); h != 0 {
-		a.textColors[h] = colorTextMuted
+		a.textColors[h] = ColorMuted
 	}
 }
 
@@ -917,6 +1153,33 @@ func MessageBox(title, text string, icon uintptr) {
 		icon)
 }
 
+// SetClipboardText 把文本写入系统剪贴板（CF_UNICODETEXT）。
+func SetClipboardText(text string) bool {
+	if r, _, _ := pOpenClipboard.Call(0); r == 0 {
+		return false
+	}
+	defer pCloseClipboard.Call()
+	pEmptyClipboard.Call()
+	u, _ := syscall.UTF16FromString(text)
+	h, _, _ := pGlobalAlloc.Call(gmemMove, uintptr(len(u))*2)
+	if h == 0 {
+		return false
+	}
+	ptr, _, _ := pGlobalLock.Call(h)
+	if ptr == 0 {
+		pGlobalFree.Call(h)
+		return false
+	}
+	dst := unsafe.Slice((*uint16)(unsafe.Pointer(ptr)), len(u))
+	copy(dst, u)
+	pGlobalUnlock.Call(h)
+	if r, _, _ := pSetClipboardData.Call(cfUnicode, h); r == 0 {
+		pGlobalFree.Call(h)
+		return false
+	}
+	return true
+}
+
 // Run 进入消息循环（阻塞到窗口关闭）。
 func (a *App) Run() {
 	var m msgStruct
@@ -939,14 +1202,16 @@ const (
 	// 分组框（BUTTON + BS_GROUPBOX）
 	StyleGroupBox = 0x0007 | wsGroup
 
-	// Label（STATIC）
-	StyleLabel = 0
+	// Label（STATIC，左对齐 / 居中）
+	StyleLabel       = 0
+	StyleLabelCenter = 0x0001
 
-	// 单行路径输入框（EDIT）
-	StyleInput = wsBorder | esAutoHScroll
+	// 单行路径输入框（无边框 EDIT，圆角外框由背景自绘）
+	StyleInput = esAutoHScroll
 
-	// 多行只读日志（EDIT）
-	StyleLogEdit = wsVScroll | esMulti | esAutoV | esReadOnly | esWantRet | wsBorder
+	// 多行只读日志（EDIT，保留边框 / 无边框且无经典滚动条）
+	StyleLogEdit  = wsVScroll | esMulti | esAutoV | esReadOnly | esWantRet | wsBorder
+	StyleLogPlain = esMulti | esAutoV | esReadOnly | esWantRet
 
 	// 下拉框（COMBOBOX）
 	StyleCombo = wsVScroll | cbsDropdown | cbsAutoH
