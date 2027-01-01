@@ -468,6 +468,13 @@ func main() {
 	if fixtureOK {
 		patcher.TestMode = true // 强制：不写注册表、不清理 %APPDATA%\Typora
 		fp := patcher.NewPaths(fixture)
+		hasRollbackLeftovers := func() bool {
+			return patcher.Exists(fp.AppDir) ||
+				patcher.Exists(fp.AppBakDir) ||
+				patcher.Exists(fp.ExeBak) ||
+				patcher.Exists(fp.AsarBak) ||
+				patcher.Exists(fp.AsarOrig)
+		}
 		origLaunchContent := string(launchBytes)
 		cutIdx, cutEnd := patcher.FindFirstRequire(origLaunchContent)
 
@@ -524,8 +531,7 @@ func main() {
 			if b, err := sha256File(fp.Asar); err == nil {
 				rep.add("回滚后 app.asar 哈希还原", b == asarSHA, "")
 			}
-			leftover := patcher.Exists(fp.AppDir) || patcher.Exists(fp.AppBakDir) || patcher.Exists(fp.ExeBak) || patcher.Exists(fp.AsarBak) || patcher.Exists(fp.AsarOrig)
-			rep.add("回滚后无残留目录/备份", !leftover, "")
+			rep.add("回滚后无残留目录/备份", !hasRollbackLeftovers(), "")
 
 			if rbErr == nil && fp.State() == patcher.StateClean {
 				var keepLogs []string
@@ -555,8 +561,7 @@ func main() {
 					if b, err := sha256File(fp.Asar); err == nil {
 						rep.add("保留备份模式回滚后 app.asar 哈希还原", b == asarSHA, "")
 					}
-					leftoverKeep := patcher.Exists(fp.AppDir) || patcher.Exists(fp.AppBakDir) || patcher.Exists(fp.ExeBak) || patcher.Exists(fp.AsarBak) || patcher.Exists(fp.AsarOrig)
-					rep.add("保留备份模式回滚后无残留目录/备份", !leftoverKeep, "")
+					rep.add("保留备份模式回滚后无残留目录/备份", !hasRollbackLeftovers(), "")
 				}
 			}
 		}
