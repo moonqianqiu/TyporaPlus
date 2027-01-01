@@ -8,6 +8,8 @@
 
 ## [Unreleased]
 
+## [1.0.9] - 2027-01-01
+
 ### 变更
 - **完全绿色化**：移除 `%USERPROFILE%\.typoratool.json` 配置缓存读写与 `TYPORATOOL_DEBUG` 调试日志；安装目录/机器码/邮箱仅本次运行内存有效，旧缓存与旧调试日志不自动处理，也不提供清理按钮。
 - **移除 `resources\app.bak\` 整目录副本**：fs 重定向改为窄 Hook，仅把 `resources\app\launch.dist.js` 的读取重定向到同目录 `launch.dist.orig.js`；不再复制整个 app 目录。
@@ -17,6 +19,10 @@
 
 ### 验证
 - `go build ./src` 通过；隔离 1.14.15 副本实测默认模式与 `--keep-backup` 模式打补丁/回滚，`Typora.exe` 与 `app.asar` 哈希均还原，临时备份目录清理干净；默认模式启动 Typora 日志出现 `[L] pass`，无 `Integrity check failed`，4 个进程稳定存活。
+- `releasecheck` 在隔离夹具上通过：`PASS=46 FAIL=0 WARN=1`（唯一 WARN 为可选锚点 `privateDecrypt` 缺失），覆盖默认模式与 `--keep-backup` 往返；跨卷恢复 `Typora.exe` 单测通过。
+
+### 提交
+- 以 `git rev-parse v1.0.9` 为准。
 
 ---
 
