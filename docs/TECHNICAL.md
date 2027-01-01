@@ -322,6 +322,8 @@ Typora/
 
 所有结论都来自**只读**手段，没有修改真实安装。下次 Typora 升级，照这五步重跑一遍即可。可执行脚本见 [docs/REVERSE-1.14.10/](REVERSE-1.14.10/REVERSE-1.14.10.md) 的「复现方式」。
 
+> 新版本安装包的**自动化核查**（一条命令出报告：`tools/check-release.ps1` + `typoraGO/tools/releasecheck`）以及手工排查步骤、判定阈值、维护指南和实测记录，见 [docs/RELEASE-CHECK.md](RELEASE-CHECK.md)。
+
 **1. asar 结构与文件内容** —— 直接解析头，不解包：
 
 ```

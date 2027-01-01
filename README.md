@@ -60,16 +60,22 @@ TyporaPlus/
 ├── AGENT.md                  给 AI 助手的项目说明
 ├── docs/
 │   ├── TECHNICAL.md          技术手册：注入原理 / Go 实现 / 兼容性核查 / 排错 / 版本改造对照
+│   ├── RELEASE-CHECK.md      新版安装包兼容性核查手册（脚本用法 / 手工步骤 / 判定口径 / 实测记录）
 │   ├── CHANGELOG.md          更新日志（v1.0.6 起）
 │   └── REVERSE-1.14.10/      Typora 1.14.10 授权链路逆向报告 + 复现脚本 + 字符串表
+├── tools/
+│   └── check-release.ps1     新版安装包核查入口脚本（解包到临时目录 → 调 Go 核查工具 → 出报告）
 └── typoraGO/                 Go 版激活工具源码（用法、结构、开发见 typoraGO/README.md）
     ├── assets/               图标、manifest、logo
-    ├── tools/make_icon.py    图标重绘脚本
+    ├── tools/
+    │   ├── make_icon.py      图标重绘脚本
+    │   └── releasecheck/     新版兼容性核查工具（go run ./tools/releasecheck）
     └── src/                  分包的 .go 源码
 ```
 
 - [typoraGO/README.md](typoraGO/README.md) —— Go 版用法、目录结构、构建、测试、图标
 - [docs/TECHNICAL.md](docs/TECHNICAL.md) —— 技术手册（含排错与 1.14.10 / 1.14.18 兼容性核查）
+- [docs/RELEASE-CHECK.md](docs/RELEASE-CHECK.md) —— 新版安装包兼容性核查手册
 - [docs/CHANGELOG.md](docs/CHANGELOG.md) —— 更新日志
 - [docs/REVERSE-1.14.10/REVERSE-1.14.10.md](docs/REVERSE-1.14.10/REVERSE-1.14.10.md) —— 逆向报告
 - [AGENT.md](AGENT.md) —— 给 AI 助手的说明

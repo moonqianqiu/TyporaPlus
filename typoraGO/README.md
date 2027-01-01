@@ -85,7 +85,8 @@ typoraGO/
 │   ├── typoratool.exe.manifest   只声明 DPI 感知 + asInvoker
 │   └── typoratool-logo.png       README 用 logo
 ├── tools/
-│   └── make_icon.py     重新生成图标（需 Pillow；源图取 Typora 的 icon_512x512@2x.png）
+│   ├── make_icon.py     重新生成图标（需 Pillow；源图取 Typora 的 icon_512x512@2x.png）
+│   └── releasecheck/    新版本安装包兼容性核查（go run ./tools/releasecheck，由 tools/check-release.ps1 调用）
 └── src/
     ├── main.go          入口：命令行参数、提权、单实例锁、控制台菜单
     ├── core.go          控制台/图形界面共用：机器码与邮箱解析、状态检查
