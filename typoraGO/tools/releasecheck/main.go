@@ -526,6 +526,39 @@ func main() {
 			}
 			leftover := patcher.Exists(fp.AppDir) || patcher.Exists(fp.AppBakDir) || patcher.Exists(fp.ExeBak) || patcher.Exists(fp.AsarBak) || patcher.Exists(fp.AsarOrig)
 			rep.add("回滚后无残留目录/备份", !leftover, "")
+
+			if rbErr == nil && fp.State() == patcher.StateClean {
+				var keepLogs []string
+				keepErr := patcher.ApplyPatch(fp, mi, "tester@local.device", true, func(s string) { keepLogs = append(keepLogs, s) })
+				if keepErr != nil {
+					rep.add("ApplyPatch（--keep-backup）", false, keepErr.Error())
+				} else {
+					rep.add("ApplyPatch（--keep-backup）", true, strings.Join(keepLogs, " → "))
+					rep.add("保留备份模式生成 Typora.exe.bak / app.asar.bak，不生成 app\\app.asar.orig", patcher.Exists(fp.ExeBak) && patcher.Exists(fp.AsarBak) && !patcher.Exists(fp.AsarOrig) && !patcher.Exists(fp.Asar), "")
+					if b, err := sha256File(fp.ExeBak); err == nil {
+						rep.add("Typora.exe.bak 与原件一致", b == exeSHA, b)
+					}
+					if b, err := sha256File(fp.AsarBak); err == nil {
+						rep.add("app.asar.bak 与原件一致", b == asarSHA, b)
+					}
+					var keepRbLogs []string
+					keepRbErr := patcher.RollbackPatch(fp, func(s string) { keepRbLogs = append(keepRbLogs, s) })
+					if keepRbErr != nil {
+						rep.add("RollbackPatch（--keep-backup）", false, keepRbErr.Error())
+					} else {
+						rep.add("RollbackPatch（--keep-backup）", true, strings.Join(keepRbLogs, " → "))
+					}
+					rep.add("保留备份模式回滚后状态=官方原版", fp.State() == patcher.StateClean, fmt.Sprintf("state=%d %s", fp.State(), fp.Describe()))
+					if b, err := sha256File(fp.Exe); err == nil {
+						rep.add("保留备份模式回滚后 Typora.exe 哈希还原", b == exeSHA, "")
+					}
+					if b, err := sha256File(fp.Asar); err == nil {
+						rep.add("保留备份模式回滚后 app.asar 哈希还原", b == asarSHA, "")
+					}
+					leftoverKeep := patcher.Exists(fp.AppDir) || patcher.Exists(fp.AppBakDir) || patcher.Exists(fp.ExeBak) || patcher.Exists(fp.AsarBak) || patcher.Exists(fp.AsarOrig)
+					rep.add("保留备份模式回滚后无残留目录/备份", !leftoverKeep, "")
+				}
+			}
 		}
 	}
 

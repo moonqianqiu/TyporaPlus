@@ -13,6 +13,7 @@
 - **移除 `resources\app.bak\` 整目录副本**：fs 重定向改为窄 Hook，仅把 `resources\app\launch.dist.js` 的读取重定向到同目录 `launch.dist.orig.js`；不再复制整个 app 目录。
 - **备份改为可选**：GUI 增加复选框「保留回滚备份」（默认不勾，CLI 对应 `--keep-backup`）。默认模式补丁期间只在 `%TEMP%\typoratool-backup-*` 临时备份 `Typora.exe`（`app.asar` 直接改名保留原字节）并在成功后清理，原 `app.asar` 移入 `resources\app\app.asar.orig`（Electron 只有原 `app.asar` 缺席时才加载解包目录）；勾选时在安装目录保留 `Typora.exe.bak` / `app.asar.bak`。回滚在无 `.bak` 模式下通过反向恢复 `OnlyLoadAppFromAsar`、移回 `app.asar.orig` 完成。
 - `--status` 与 `releasecheck` 同步新布局；文档同步备份、缓存与状态字段说明。
+- **失败回滚恢复修正**：默认模式临时备份位于 `%TEMP%`，可能与安装目录跨卷；原先 undo 先删 `Typora.exe` 再 `Rename` 跨卷会失败并丢失 exe，现改为先复制到安装目录临时文件再原子替换；保留备份模式直接同目录替换 `.bak`。成功路径临时备份清理失败会在日志中给出保留路径；`releasecheck` 增加 `--keep-backup` 往返断言。
 
 ### 验证
 - `go build ./src` 通过；隔离 1.14.15 副本实测默认模式与 `--keep-backup` 模式打补丁/回滚，`Typora.exe` 与 `app.asar` 哈希均还原，临时备份目录清理干净；默认模式启动 Typora 日志出现 `[L] pass`，无 `Integrity check failed`，4 个进程稳定存活。

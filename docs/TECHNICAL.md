@@ -44,7 +44,7 @@ Typora 是 Electron 应用，主进程代码在 `resources/app.asar` 里：
 
 `resources\app.asar` 必须离开原位置：Electron 即使关闭了 OnlyLoadAppFromAsar，也会在原 `app.asar` 仍存在时优先加载归档而不是解包目录 `resources\app\`。因此默认模式把原归档移入 `resources\app\app.asar.orig`（不是 `.bak` 命名，但保留原始字节供回滚）；勾选保留备份时则改名为 `resources\app.asar.bak`。
 
-半途失败时，已完成的破坏性步骤按逆序撤销（`patcher/patch.go` 的 `undo` 栈），包括解包目录、`launch.dist.orig.js`、`app\app.asar.orig` 或 `app.asar.bak`、`Typora.exe` 与已写入的授权注册表值；若撤销成功会清理临时备份，若撤销本身失败则保留临时备份并在错误里给出路径。回滚 `RollbackPatch` 先从 `Typora.exe.bak` 还原 exe（默认模式没有 `.bak` 时把 `OnlyLoadAppFromAsar` 翻回 `1`），再还原 `app.asar`（来自 `app.asar.bak` 或 `app\app.asar.orig`），删除解包目录并清理授权注册表值；`StateUnknown` 时明确报错，不会误报回滚成功。
+半途失败时，已完成的破坏性步骤按逆序撤销（`patcher/patch.go` 的 `undo` 栈），包括解包目录、`launch.dist.orig.js`、`app\app.asar.orig` 或 `app.asar.bak`、`Typora.exe` 与已写入的授权注册表值；默认模式从 `%TEMP%` 恢复 `Typora.exe` 时先复制到安装目录临时文件再原子替换，避免跨卷 `Rename` 失败；若撤销成功会清理临时备份，若撤销本身失败则保留临时备份并在错误里给出路径；成功路径临时备份清理失败会在日志中给出保留路径。回滚 `RollbackPatch` 先从 `Typora.exe.bak` 还原 exe（默认模式没有 `.bak` 时把 `OnlyLoadAppFromAsar` 翻回 `1`），再还原 `app.asar`（来自 `app.asar.bak` 或 `app\app.asar.orig`），删除解包目录并清理授权注册表值；`StateUnknown` 时明确报错，不会误报回滚成功。
 
 **激活后安装目录的变更**：
 

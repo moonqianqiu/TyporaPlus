@@ -124,6 +124,34 @@ func runUndo(undo []func() error) error {
 	return nil
 }
 
+// restoreExeFromBackup 用备份恢复 Typora.exe。
+// keepBackup=true 时备份就在安装目录（同卷），可直接改名替换；
+// 默认模式备份在 %TEMP%，可能与安装目录跨卷，且不能先删原 exe 再改名，
+// 否则跨卷 Rename 失败会让原 exe 丢失。这里先复制到同目录临时文件，再原子替换。
+func restoreExeFromBackup(dst, backup string, keepBackup bool) error {
+	if keepBackup {
+		return os.Rename(backup, dst)
+	}
+	tmpFile, err := os.CreateTemp(filepath.Dir(dst), filepath.Base(dst)+".restore-*")
+	if err != nil {
+		return err
+	}
+	tmp := tmpFile.Name()
+	if err := tmpFile.Close(); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := CopyFile(backup, tmp); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := os.Rename(tmp, dst); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
+}
+
 // ApplyPatch 执行完整打补丁流程。log 用于向界面输出进度。
 // keepBackup 为 true 时在安装目录保留 Typora.exe.bak / app.asar.bak；
 // 为 false 时只在补丁期间写临时备份（成功后清理），原 app.asar 移入
@@ -166,6 +194,16 @@ func ApplyPatch(p Paths, mi MachineInfo, email string, keepBackup bool, log func
 			return fmt.Errorf("%w（临时备份未能清理：%s）", err, tempDir)
 		}
 		return err
+	}
+	finishTemp := func() {
+		if tempDir == "" {
+			return
+		}
+		if removeTemp() {
+			log("临时备份已清理")
+		} else {
+			log("警告：补丁已完成，但临时备份未能清理，请手动删除：" + tempDir)
+		}
 	}
 
 	exeBak := p.ExeBak
@@ -261,10 +299,7 @@ func ApplyPatch(p Paths, mi MachineInfo, email string, keepBackup bool, log func
 		log("关闭 OnlyLoadAppFromAsar 保险丝（使用临时备份 Typora.exe）…")
 	}
 	undo = append(undo, func() error {
-		if err := os.Remove(p.Exe); err != nil && !os.IsNotExist(err) {
-			return fmt.Errorf("删除已修改的 Typora.exe 失败: %w", err)
-		}
-		if err := os.Rename(exeBak, p.Exe); err != nil {
+		if err := restoreExeFromBackup(p.Exe, exeBak, keepBackup); err != nil {
 			return fmt.Errorf("从备份恢复 Typora.exe 失败: %w", err)
 		}
 		return nil
@@ -287,7 +322,7 @@ func ApplyPatch(p Paths, mi MachineInfo, email string, keepBackup bool, log func
 
 	log("写入授权信息 …")
 	if TestMode {
-		removeTemp()
+		finishTemp()
 		return nil
 	}
 	if err := system.RegWriteString(RegKey, "SLicense", SlicenseValue); err != nil {
@@ -308,7 +343,7 @@ func ApplyPatch(p Paths, mi MachineInfo, email string, keepBackup bool, log func
 		}
 		return nil
 	})
-	removeTemp()
+	finishTemp()
 	return nil
 }
 

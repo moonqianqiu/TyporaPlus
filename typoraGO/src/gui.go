@@ -362,7 +362,7 @@ func runAction(activate bool, keepBackup bool) {
 		if keepBackup {
 			postProgress("已保留回滚备份：Typora.exe.bak / app.asar.bak")
 		} else {
-			postProgress("临时备份已清理，安装目录无 .bak 文件")
+			postProgress("安装目录无 .bak 文件")
 		}
 		postDone("激活完成！Typora 已可用（自动更新已被拦截，升级请先回滚）")
 		launchTypora(p)

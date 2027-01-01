@@ -22,7 +22,7 @@
 - 1.14.18 相对基线的 jsc 字符串差异、授权/更新链路锚点是否还在
 - `Typora.exe` 里 Electron 内部 API 字符串（`_invokeHandlers`、`protocol.handle`、`net.fetch` 等）是否存在
 - Electron fuses 是否能读、`OnlyLoadAppFromAsar` 当前值
-- 在临时副本上 `ApplyPatch` → 全部产物断言 → `RollbackPatch` → 哈希还原
+- 在临时副本上 `ApplyPatch` → 全部产物断言 → `RollbackPatch` → 哈希还原；再用 `keepBackup=true` 重复一轮保留 `.bak` 布局并回滚
 
 **不能证明的（工具会在报告里标“未验证项”）**
 
@@ -88,7 +88,7 @@ pwsh -File tools/check-release.ps1 -Installer <exe> -ReportPath D:\reports\1.14.
 1. 核验安装包：SHA256、`FileVersion`/`ProductVersion`、Authenticode 签名
 2. 识别封装：Inno Setup 安装包用 innoextract 解包到临时目录
 3. 解析 `resources\app.asar`：文件清单、`launch.dist.js` 注入点、jsc 字符串与锚点、`Typora.exe` API 字符串、fuses
-4. 组装最小 fixture，在 `patcher.TestMode = true` 下执行 `ApplyPatch` → 断言 → `RollbackPatch` → 断言
+4. 组装最小 fixture，在 `patcher.TestMode = true` 下执行两轮 `ApplyPatch` → 断言 → `RollbackPatch` → 断言（默认 `keepBackup=false` 与 `keepBackup=true`）
 5. 生成 Markdown 报告，清理临时目录
 
 ---
@@ -245,6 +245,8 @@ err = patcher.RollbackPatch(p, func(s string) { log.Println(s) })
 | 11 | `RollbackPatch` 后状态 = 官方原版（`StateClean`） |
 | 12 | 回滚后 `Typora.exe`、`resources\app.asar` 的 SHA256 与原件一致 |
 | 13 | 无残留 `app\`、`app.bak\`、`Typora.exe.bak`、`app.asar.bak`、`app\app.asar.orig` |
+
+随后工具再以 `keepBackup=true` 执行一轮：断言生成 `Typora.exe.bak` / `app.asar.bak`（哈希 = 原件，不生成 `app\app.asar.orig`）、回滚后状态 = 官方原版、`Typora.exe` 与 `app.asar` 哈希还原且无上述残留。
 
 ---
 

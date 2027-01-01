@@ -353,7 +353,7 @@ func activate(opts *options, assumeYes bool) error {
 	if opts.KeepBackup {
 		console.Info("已保留回滚备份：Typora.exe.bak / app.asar.bak")
 	} else {
-		console.Info("未保留 .bak 备份（临时备份已清理）")
+		console.Info("未保留 .bak 备份")
 	}
 	fmt.Println("  提示：首次启动较慢属正常；若 Typora 提示更新，选择「跳过此版本」即可。")
 	launchTypora(p)
