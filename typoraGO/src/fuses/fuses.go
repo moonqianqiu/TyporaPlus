@@ -120,6 +120,15 @@ func OnlyLoadAppFromAsarState(path string) (byte, error) {
 
 // DisableOnlyLoadAppFromAsar 把 OnlyLoadAppFromAsar 置 0，返回是否有改动。
 func DisableOnlyLoadAppFromAsar(path string) (bool, error) {
+	return setOnlyLoadAppFromAsar(path, fuseDisable)
+}
+
+// EnableOnlyLoadAppFromAsar 把 OnlyLoadAppFromAsar 置回 1，返回是否有改动。
+func EnableOnlyLoadAppFromAsar(path string) (bool, error) {
+	return setOnlyLoadAppFromAsar(path, fuseEnable)
+}
+
+func setOnlyLoadAppFromAsar(path string, value byte) (bool, error) {
 	fuses, err := Read(path)
 	if err != nil {
 		return false, err
@@ -153,12 +162,12 @@ func DisableOnlyLoadAppFromAsar(path string) (bool, error) {
 	changed := false
 	for _, fi := range fuses {
 		cur := fi.Wire[fuseOnlyLoadAppFromAsar]
-		if cur == fuseRemoved || cur == fuseDisable {
+		if cur == fuseRemoved || cur == value {
 			continue
 		}
 		wirePos := fi.Pos + int64(len(sentinel)) + fuseWireHeaderLen + fuseOnlyLoadAppFromAsar
 		written = append(written, writtenByte{pos: wirePos, old: cur})
-		if _, err := f.WriteAt([]byte{fuseDisable}, wirePos); err != nil {
+		if _, err := f.WriteAt([]byte{value}, wirePos); err != nil {
 			rollback()
 			return false, err
 		}

@@ -8,6 +8,7 @@ package main
 //	typoratool.exe --rollback --yes      直接回滚
 //	typoratool.exe --dir "D:\Apps\Typora" 指定安装目录
 //	typoratool.exe --machine <码> --email <邮箱>
+//	typoratool.exe --keep-backup         保留 Typora.exe.bak / app.asar.bak
 //	typoratool.exe --no-elevate          不自动提权（调试用）
 //	typoratool.exe --no-color            关闭彩色输出
 
@@ -32,30 +33,39 @@ var (
 	kernel32AllocConsole  = kernel32Attach.NewProc("AllocConsole")
 )
 
+// options 是本次运行的内存配置；不读写任何持久化配置文件。
+type options struct {
+	Path        string
+	MachineCode string
+	Email       string
+	KeepBackup  bool
+}
+
 func main() {
 	os.Exit(run())
 }
 
 func run() int {
 	var (
-		flagStatus   = flag.Bool("status", false, "只读查看状态")
-		flagActivate = flag.Bool("activate", false, "直接激活")
-		flagRollback = flag.Bool("rollback", false, "直接回滚")
-		flagYes      = flag.Bool("yes", false, "跳过确认（配合 --activate / --rollback）")
-		flagDir      = flag.String("dir", "", "指定 Typora 安装目录")
-		flagMachine  = flag.String("machine", "", "机器码（Base64）")
-		flagEmail    = flag.String("email", "", "邮箱")
-		flagNoElev   = flag.Bool("no-elevate", false, "不自动提权")
-		flagNoColor  = flag.Bool("no-color", false, "关闭彩色输出")
-		flagCLI      = flag.Bool("cli", false, "用控制台菜单（默认是图形界面）")
-		flagUserSID  = flag.String("user-sid", "", "提权前的用户 SID（内部参数）")
-		flagUserProf = flag.String("user-profile", "", "提权前的用户配置目录（内部参数）")
+		flagStatus     = flag.Bool("status", false, "只读查看状态")
+		flagActivate   = flag.Bool("activate", false, "直接激活")
+		flagRollback   = flag.Bool("rollback", false, "直接回滚")
+		flagYes        = flag.Bool("yes", false, "跳过确认（配合 --activate / --rollback）")
+		flagDir        = flag.String("dir", "", "指定 Typora 安装目录")
+		flagMachine    = flag.String("machine", "", "机器码（Base64）")
+		flagEmail      = flag.String("email", "", "邮箱")
+		flagKeepBackup = flag.Bool("keep-backup", false, "保留回滚备份（Typora.exe.bak / app.asar.bak）")
+		flagNoElev     = flag.Bool("no-elevate", false, "不自动提权")
+		flagNoColor    = flag.Bool("no-color", false, "关闭彩色输出")
+		flagCLI        = flag.Bool("cli", false, "用控制台菜单（默认是图形界面）")
+		flagUserSID    = flag.String("user-sid", "", "提权前的用户 SID（内部参数）")
+		flagUserProf   = flag.String("user-profile", "", "提权前的用户配置目录（内部参数）")
 	)
 	flag.Usage = usage
 	flag.Parse()
 
 	console.SetColor(!*flagNoColor)
-	// 自测用：设了该环境变量就不写真实注册表、不清真实 %APPDATA%\Typora
+	// 自测用：设了该环境变量就不写真实注册表、不清真实 %APPDATA%\Typora、不启动 Typora
 	if os.Getenv("TYPORATOOL_TEST") == "1" {
 		patcher.TestMode = true
 	}
@@ -85,21 +95,26 @@ func run() int {
 	console.SetExitHook(system.CloseCurrentUserHive)
 	defer system.CloseCurrentUserHive()
 
-	cache := patcher.LoadCache()
+	opts := &options{
+		Path:        *flagDir,
+		MachineCode: *flagMachine,
+		Email:       *flagEmail,
+		KeepBackup:  *flagKeepBackup,
+	}
 
 	switch {
 	case *flagStatus:
 		attachConsole()
-		return runStatus(cache, *flagDir)
+		return runStatus(opts)
 	case *flagActivate:
 		attachConsole()
-		return runActivate(cache, *flagDir, *flagMachine, *flagEmail, *flagYes)
+		return runActivate(opts, *flagYes)
 	case *flagRollback:
 		attachConsole()
-		return runRollback(cache, *flagDir, *flagYes)
+		return runRollback(opts, *flagYes)
 	case *flagCLI:
 		attachConsole()
-		runMenu(cache, *flagDir)
+		runMenu(opts)
 		return 0
 	default:
 		// 禁止重复启动：已有实例就把它唤到前台，然后静默退出
@@ -149,20 +164,18 @@ func usage() {
 	fmt.Println("  typoratool.exe --activate --yes        直接激活（零输入）")
 	fmt.Println("  typoratool.exe --rollback --yes        回滚为官方原版")
 	fmt.Println("  --dir <路径>   指定 Typora 安装目录")
-	fmt.Println("  --machine <码> --email <邮箱>  指定机器码/邮箱")
+	fmt.Println("  --machine <码> --email <邮箱>  指定机器码/邮箱（仅本次生效）")
+	fmt.Println("  --keep-backup  保留 Typora.exe.bak / app.asar.bak")
 	fmt.Println("  --no-elevate   不自动提权（调试）")
 	fmt.Println("  --no-color     关闭彩色")
 }
 
 // ---------------------------------------------------------------- 菜单
 
-func runMenu(cache patcher.Cache, dirOverride string) {
-	if dirOverride != "" {
-		cache.Path = dirOverride
-	}
+func runMenu(opts *options) {
 	for {
 		console.Banner()
-		showHeader(&cache)
+		showHeader(opts)
 		fmt.Println()
 		fmt.Println("  1. 一键激活（机器码/邮箱全自动）")
 		fmt.Println("  2. 回滚还原为官方原版")
@@ -173,16 +186,16 @@ func runMenu(cache patcher.Cache, dirOverride string) {
 		fmt.Print("  请选择: ")
 		switch console.ReadLine() {
 		case "1":
-			doActivate(&cache, false)
+			doActivate(opts, false)
 			console.Pause()
 		case "2":
-			doRollback(&cache, false)
+			doRollback(opts, false)
 			console.Pause()
 		case "3":
-			doConfig(&cache)
+			doConfig(opts)
 			console.Pause()
 		case "4":
-			doStatus(cache)
+			doStatus(opts)
 			console.Pause()
 		case "0", "q", "exit":
 			return
@@ -194,70 +207,61 @@ func runMenu(cache patcher.Cache, dirOverride string) {
 	}
 }
 
-// showHeader 显示当前目录与缓存信息。
-func showHeader(cache *patcher.Cache) {
-	if cache.Path == "" {
-		if d := patcher.DetectTypora(cache.Path, func(p string) { cache.Path = p; _ = patcher.SaveCache(*cache) }); d != "" {
+// showHeader 显示当前目录与本次运行的参数（不落盘）。
+func showHeader(opts *options) {
+	if opts.Path == "" {
+		if d := patcher.DetectTypora(""); d != "" {
+			opts.Path = d
 			console.Info("自动检测到 Typora：" + d)
 		}
 	}
-	dir := cache.Path
+	dir := opts.Path
 	if dir == "" {
 		dir = "（未找到，请用菜单 3 手动指定）"
 	}
 	fmt.Printf("\n  安装目录: %s\n", console.Paint(console.ColorCyan, dir))
-	if cache.Path != "" {
-		p := patcher.NewPaths(cache.Path)
+	if opts.Path != "" {
+		p := patcher.NewPaths(opts.Path)
 		fmt.Printf("  当前状态: %s\n", p.Describe())
 	}
-	mc, em := "未保存", "未保存"
-	if cache.MachineCode != "" {
-		mc = "已保存"
+	mc, em := "自动生成（仅本次）", "自动生成（仅本次）"
+	if opts.MachineCode != "" {
+		mc = "已指定（仅本次）"
 	}
-	if cache.Email != "" {
-		em = cache.Email
+	if opts.Email != "" {
+		em = opts.Email
+	}
+	backup := "不保留（临时备份，成功后清理）"
+	if opts.KeepBackup {
+		backup = "保留 Typora.exe.bak / app.asar.bak"
 	}
 	fmt.Printf("  机器码: %s    邮箱: %s\n", mc, em)
+	fmt.Printf("  备份  : %s\n", backup)
 }
 
 // ---------------------------------------------------------------- 命令行包装
 
-func runStatus(cache patcher.Cache, dir string) int {
-	if dir != "" {
-		cache.Path = dir
+func runStatus(opts *options) int {
+	if opts.Path == "" {
+		opts.Path = patcher.DetectTypora("")
 	}
-	if cache.Path == "" {
-		cache.Path = patcher.DetectTypora(cache.Path, nil)
-	}
-	doStatus(cache)
-	if cache.Path == "" {
+	doStatus(opts)
+	if opts.Path == "" {
 		return 1
 	}
 	return 0
 }
 
-func runActivate(cache patcher.Cache, dir, machine, email string, yes bool) int {
-	if dir != "" {
-		cache.Path = dir
-	}
-	if machine != "" {
-		cache.MachineCode = machine
-	}
-	if email != "" {
-		cache.Email = email
-	}
-	if err := activate(&cache, yes); err != nil {
+func runActivate(opts *options, yes bool) int {
+	if err := activate(opts, yes); err != nil {
 		console.Fail(err.Error())
 		return 1
 	}
 	return 0
 }
 
-func runRollback(cache patcher.Cache, dir string, yes bool) int {
-	if dir != "" {
-		cache.Path = dir
-	}
-	if err := rollback(&cache, yes); err != nil {
+func runRollback(opts *options, yes bool) int {
+	if err := rollback(opts, yes); err != nil {
 		console.Fail(err.Error())
 		return 1
 	}
@@ -266,21 +270,20 @@ func runRollback(cache patcher.Cache, dir string, yes bool) int {
 
 // ---------------------------------------------------------------- 具体动作
 
-// ensureDir 确定并校验安装目录。
-func ensureDir(cache *patcher.Cache) (patcher.Paths, error) {
-	if cache.Path != "" {
-		p := patcher.NewPaths(cache.Path)
+// ensureDir 确定并校验安装目录；识别结果只保存在本次运行内存中。
+func ensureDir(opts *options) (patcher.Paths, error) {
+	if opts.Path != "" {
+		p := patcher.NewPaths(opts.Path)
 		if p.Validate() == nil {
 			return p, nil
 		}
-		console.Warn("缓存里的目录已失效：" + cache.Path)
-		cache.Path = ""
+		console.Warn("指定的目录已失效：" + opts.Path)
+		opts.Path = ""
 	}
-	if d := patcher.DetectTypora(cache.Path, func(p string) { cache.Path = p; _ = patcher.SaveCache(*cache) }); d != "" {
+	if d := patcher.DetectTypora(""); d != "" {
 		// 自动检测到就直接用，不再反问（真·一键）
 		console.Info("自动检测到 Typora：" + d)
-		cache.Path = d
-		_ = patcher.SaveCache(*cache)
+		opts.Path = d
 		return patcher.NewPaths(d), nil
 	}
 	for {
@@ -294,20 +297,19 @@ func ensureDir(cache *patcher.Cache) (patcher.Paths, error) {
 			console.Fail(err.Error())
 			continue
 		}
-		cache.Path = p.Root
-		_ = patcher.SaveCache(*cache)
+		opts.Path = p.Root
 		return p, nil
 	}
 }
 
-func doActivate(cache *patcher.Cache, assumeYes bool) {
-	if err := activate(cache, assumeYes); err != nil {
+func doActivate(opts *options, assumeYes bool) {
+	if err := activate(opts, assumeYes); err != nil {
 		console.Fail(err.Error())
 	}
 }
 
-func activate(cache *patcher.Cache, assumeYes bool) error {
-	p, err := ensureDir(cache)
+func activate(opts *options, assumeYes bool) error {
+	p, err := ensureDir(opts)
 	if err != nil {
 		return err
 	}
@@ -316,8 +318,8 @@ func activate(cache *patcher.Cache, assumeYes bool) error {
 		return fmt.Errorf("已经是打过补丁的状态；要重打请先执行「回滚」")
 	}
 
-	// 机器码/邮箱：缓存优先，没有就自动生成，全程零输入（见 resolveActivation）。
-	mi, email, err := resolveActivation(p, cache)
+	// 机器码/邮箱：显式指定优先，没有就自动生成；不落盘（见 resolveActivation）。
+	mi, email, err := resolveActivation(p, opts.MachineCode, opts.Email)
 	if err != nil {
 		return err
 	}
@@ -327,6 +329,11 @@ func activate(cache *patcher.Cache, assumeYes bool) error {
 	console.Info("fingerprint: " + mi.I)
 	console.Info("version    : " + mi.V)
 	console.Info("email      : " + email)
+	if opts.KeepBackup {
+		console.Info("备份策略   : 保留 Typora.exe.bak / app.asar.bak")
+	} else {
+		console.Info("备份策略   : 临时备份，补丁成功后自动清理")
+	}
 	fmt.Println()
 
 	// 真·一键：选 1 即开始，不再确认； Typora 在运行时才问一次（防丢未保存内容）
@@ -335,7 +342,7 @@ func activate(cache *patcher.Cache, assumeYes bool) error {
 	}
 
 	fmt.Println()
-	err = patcher.ApplyPatch(p, mi, email, func(s string) { console.Info(s) })
+	err = patcher.ApplyPatch(p, mi, email, opts.KeepBackup, func(s string) { console.Info(s) })
 	if err != nil {
 		fmt.Println()
 		console.Fail("激活失败：" + err.Error())
@@ -343,19 +350,24 @@ func activate(cache *patcher.Cache, assumeYes bool) error {
 	}
 	fmt.Println()
 	console.Ok("激活完成！")
+	if opts.KeepBackup {
+		console.Info("已保留回滚备份：Typora.exe.bak / app.asar.bak")
+	} else {
+		console.Info("未保留 .bak 备份（临时备份已清理）")
+	}
 	fmt.Println("  提示：首次启动较慢属正常；若 Typora 提示更新，选择「跳过此版本」即可。")
 	launchTypora(p)
 	return nil
 }
 
-func doRollback(cache *patcher.Cache, assumeYes bool) {
-	if err := rollback(cache, assumeYes); err != nil {
+func doRollback(opts *options, assumeYes bool) {
+	if err := rollback(opts, assumeYes); err != nil {
 		console.Fail(err.Error())
 	}
 }
 
-func rollback(cache *patcher.Cache, assumeYes bool) error {
-	p, err := ensureDir(cache)
+func rollback(opts *options, assumeYes bool) error {
+	p, err := ensureDir(opts)
 	if err != nil {
 		return err
 	}
@@ -379,15 +391,15 @@ func rollback(cache *patcher.Cache, assumeYes bool) error {
 	return nil
 }
 
-func doStatus(cache patcher.Cache) {
-	if cache.Path == "" {
-		cache.Path = patcher.DetectTypora(cache.Path, nil)
+func doStatus(opts *options) {
+	if opts.Path == "" {
+		opts.Path = patcher.DetectTypora("")
 	}
-	if cache.Path == "" {
+	if opts.Path == "" {
 		console.Warn("没有找到 Typora 安装目录（可用菜单 3 手动指定）")
 		return
 	}
-	p := patcher.NewPaths(cache.Path)
+	p := patcher.NewPaths(opts.Path)
 	fmt.Printf("\n  安装目录  : %s\n", p.Root)
 	s := inspect(p)
 	if !s.Valid {
@@ -400,8 +412,8 @@ func doStatus(cache patcher.Cache) {
 	}
 	fmt.Printf("  app.asar  : %s\n", existsText(s.Asar))
 	fmt.Printf("  app.asar.bak: %s\n", existsText(s.AsarBak))
+	fmt.Printf("  app.asar.orig: %s\n", existsText(s.AsarOrig))
 	fmt.Printf("  app 目录  : %s\n", existsText(s.App))
-	fmt.Printf("  app.bak   : %s\n", existsText(s.AppBak))
 	fmt.Printf("  exe 备份  : %s\n", existsText(s.ExeBak))
 	if s.FuseKnown {
 		txt := "开启（原版）"
@@ -419,13 +431,17 @@ func doStatus(cache patcher.Cache) {
 	}
 	fmt.Printf("  注册表 SLicense: %s\n", valueText(s.SLicense, s.HasS))
 	fmt.Printf("  注册表 IDate   : %s\n", valueText(s.IDate, s.HasI))
-	if cache.MachineCode != "" {
-		if mi, err := patcher.DecodeMachineCode(cache.MachineCode); err == nil {
-			fmt.Printf("  已存机器码: fingerprint=%s version=%s\n", mi.I, mi.V)
+	if opts.MachineCode != "" {
+		if mi, err := patcher.DecodeMachineCode(opts.MachineCode); err == nil {
+			fmt.Printf("  本次指定机器码: fingerprint=%s version=%s\n", mi.I, mi.V)
 		}
+	} else {
+		fmt.Printf("  机器码    : 自动生成（不落盘）\n")
 	}
-	if cache.Email != "" {
-		fmt.Printf("  已存邮箱  : %s\n", cache.Email)
+	if opts.Email != "" {
+		fmt.Printf("  本次指定邮箱: %s\n", opts.Email)
+	} else {
+		fmt.Printf("  邮箱      : 自动生成（不落盘）\n")
 	}
 	fmt.Println()
 }
@@ -444,17 +460,8 @@ func valueText(v string, ok bool) string {
 	return v
 }
 
-// saveCache 保存缓存；失败时打印统一错误供菜单项提前返回。
-func saveCache(cache patcher.Cache) bool {
-	if err := patcher.SaveCache(cache); err != nil {
-		console.Fail("保存失败：" + err.Error())
-		return false
-	}
-	return true
-}
-
-// doConfig 修改安装目录 / 机器码 / 邮箱。
-func doConfig(cache *patcher.Cache) {
+// doConfig 修改本次运行使用的安装目录 / 机器码 / 邮箱（不写磁盘）。
+func doConfig(opts *options) {
 	fmt.Println()
 	fmt.Println("  1. 修改安装目录")
 	fmt.Println("  2. 修改机器码")
@@ -463,7 +470,7 @@ func doConfig(cache *patcher.Cache) {
 	fmt.Print("  请选择: ")
 	switch console.ReadLine() {
 	case "1":
-		d := console.Ask("新的 Typora 安装目录", cache.Path)
+		d := console.Ask("新的 Typora 安装目录", opts.Path)
 		d = strings.Trim(d, `"`)
 		if d == "" {
 			return
@@ -473,11 +480,8 @@ func doConfig(cache *patcher.Cache) {
 			console.Fail(err.Error())
 			return
 		}
-		cache.Path = p.Root
-		if !saveCache(*cache) {
-			return
-		}
-		console.Ok("安装目录已保存")
+		opts.Path = p.Root
+		console.Ok("安装目录已设置（仅本次运行生效）")
 	case "2":
 		mc := console.Ask("机器码（留空则不修改）", "")
 		if mc == "" {
@@ -488,27 +492,25 @@ func doConfig(cache *patcher.Cache) {
 			console.Fail(err.Error())
 			return
 		}
-		cache.MachineCode = mc
-		if !saveCache(*cache) {
-			return
-		}
-		console.Ok("机器码已保存：fingerprint=" + mi.I)
+		opts.MachineCode = mc
+		console.Ok("机器码已设置（仅本次运行生效）：fingerprint=" + mi.I)
 	case "3":
-		em := console.Ask("邮箱", cache.Email)
+		em := console.Ask("邮箱", opts.Email)
 		if em == "" {
 			return
 		}
-		cache.Email = em
-		if !saveCache(*cache) {
-			return
-		}
-		console.Ok("邮箱已保存")
+		opts.Email = em
+		console.Ok("邮箱已设置（仅本次运行生效）")
 	}
 }
 
 // launchTypora 以分离进程启动 Typora（DETACHED_PROCESS：不继承控制台与标准句柄，
 // 管道/脚本调用时不会因句柄被占而卡住；双击场景照常弹 GUI）。
 func launchTypora(p patcher.Paths) {
+	if patcher.TestMode {
+		console.Info("测试模式：跳过启动 Typora")
+		return
+	}
 	cmd := exec.Command(p.Exe)
 	cmd.Dir = p.Root
 	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: 0x00000008} // DETACHED_PROCESS

@@ -27,25 +27,37 @@ Typora 是 Electron 应用，主进程代码在 `resources/app.asar` 里：
 ### 1.2 补丁落地流程（激活时发生什么）
 
 ```
-校验安装目录 → 清理试用期数据 → 解包 app.asar → resources\app\
-  → 备份 app → app.bak\  → app.asar 改名 app.asar.bak
-  → 备份 Typora.exe → Typora.exe.bak，翻转 OnlyLoadAppFromAsar 1→0
-  → 注入 launch.dist.js（第一个完整 require(...); 之后）
+校验安装目录
+  → 不保留备份（默认）：在 %TEMP%\typoratool-backup-* 临时备份 Typora.exe（app.asar 直接改名保留原字节）
+  → 清理试用期数据
+  → 解包 app.asar → resources\app\
+  → 保存原始 launch.dist.js → resources\app\launch.dist.orig.js
+  → 原 app.asar 移出原位置：
+      不保留备份 → resources\app\app.asar.orig
+      保留备份   → resources\app.asar.bak
+  → 备份 Typora.exe（保留备份 → Typora.exe.bak；默认用临时备份）
+  → 翻转 OnlyLoadAppFromAsar 1→0
+  → 注入 launch.dist.js（窄 fs 重定向 + 授权实体等）
   → 写入注册表授权 SLicense / IDate
-  → 启动 Typora
+  → 不保留备份：清理临时备份目录；启动 Typora
 ```
 
-半途失败时，已完成的破坏性步骤按逆序撤销（`patcher/patch.go` 的 `undo` 栈），包括解包目录、`app.bak`/`app.asar.bak`/`Typora.exe.bak`、`app.asar`、`Typora.exe` 与已写入的授权注册表值；若回滚步骤自身遇到权限/占用等 I/O 错误，错误会连同原始失败原因一起返回，不会静默吞掉。回滚 `RollbackPatch` 按相反方向还原并删除授权注册表值；`StateUnknown` 时明确报错，不会误报回滚成功。
+`resources\app.asar` 必须离开原位置：Electron 即使关闭了 OnlyLoadAppFromAsar，也会在原 `app.asar` 仍存在时优先加载归档而不是解包目录 `resources\app\`。因此默认模式把原归档移入 `resources\app\app.asar.orig`（不是 `.bak` 命名，但保留原始字节供回滚）；勾选保留备份时则改名为 `resources\app.asar.bak`。
+
+半途失败时，已完成的破坏性步骤按逆序撤销（`patcher/patch.go` 的 `undo` 栈），包括解包目录、`launch.dist.orig.js`、`app\app.asar.orig` 或 `app.asar.bak`、`Typora.exe` 与已写入的授权注册表值；若撤销成功会清理临时备份，若撤销本身失败则保留临时备份并在错误里给出路径。回滚 `RollbackPatch` 先从 `Typora.exe.bak` 还原 exe（默认模式没有 `.bak` 时把 `OnlyLoadAppFromAsar` 翻回 `1`），再还原 `app.asar`（来自 `app.asar.bak` 或 `app\app.asar.orig`），删除解包目录并清理授权注册表值；`StateUnknown` 时明确报错，不会误报回滚成功。
 
 **激活后安装目录的变更**：
 
 | 文件 | 操作 |
 |---|---|
-| `Typora.exe` | 修改 Fuses（仅 1 位：`OnlyLoadAppFromAsar`） |
-| `Typora.exe.bak` | 新建/刷新（每次激活前从当前原版 exe 重新备份覆盖） |
-| `resources/app.asar` | 重命名为 `app.asar.bak` |
-| `resources/app/` | 新建（解包目录，含注入后的 `launch.dist.js`） |
-| `resources/app.bak/` | 新建（解包目录的原始备份，fs hook 的重定向目标，**不可删除**，删了 Typora 启动即卡死） |
+| `Typora.exe` | 修改 Fuses（仅 1 位：`OnlyLoadAppFromAsar` 1→0） |
+| `Typora.exe.bak` | 仅勾选「保留回滚备份」时创建（原始 exe） |
+| `resources/app.asar` | 移出原位置：默认 → `resources/app/app.asar.orig`；勾选保留备份 → `resources/app.asar.bak` |
+| `resources/app/` | 新建（解包目录，含注入后的 `launch.dist.js` 与未修改的 `launch.dist.orig.js`） |
+| `resources/app.bak/` | 旧版本遗留目录，不再创建（回滚时若发现会清理） |
+| `%TEMP%/typoratool-backup-*` | 默认模式下补丁期间仅临时备份 `Typora.exe`（`app.asar` 改名保留原字节，不复制），补丁成功后删除 |
+
+工具不读写 `%USERPROFILE%\.typoratool.json`，也不写调试日志；安装目录之外仅保留必要的注册表授权值，以及补丁期间自动清理的临时备份。旧版本遗留的 `.typoratool.json` / `%TEMP%\typoratool-debug.log` 不会被自动删除（也没有「清理旧缓存」按钮）。
 
 **注册表值**（`HKCU\Software\Typora`，键不存在时自动创建；提权场景重定向回原登录用户，见 §2.3）：
 
@@ -63,7 +75,7 @@ MFp      = "<本机真实 fingerprint>"      ← 注入代码运行时写入的�
 
 | 机制 | 作用 |
 |---|---|
-| `fs` / `fs.promises` Hook | 把 `resources\app\` 的读取重定向到 `resources\app.bak\`，让 Typora 仍读到原始文件 |
+| `fs` / `fs.promises` Hook | **窄重定向**：只把 `resources\app\launch.dist.js` 的读取重定向到同目录 `launch.dist.orig.js`，让完整性校验仍读到未修改的原始入口；不再复制整个 app 目录到 `app.bak\` |
 | `crypto.publicDecrypt` / `privateDecrypt` Hook | 不真验签，返回本地构造的授权实体（`deviceId`、`fingerprint`、`email`、`license: "Cracked_By_DreamNya"`、`version`、`date`、`type: "DreamNya"`） |
 | `net.request` / `protocol.handle` / `net.fetch` 拦截 | 对 `api/client/activate`、`api/client/renew` 请求返回伪成功响应 |
 | 自动更新拦截 `isUpdateUrl()` | 拦掉 `typora.io` / `typoraio.cn` 域下 `/releases/`、`downloads.typoraio`、`download.typora`、`typora-update` 的 4 个网络出口（`globalThis.fetch`、`electron.net.request`、`electron.protocol.handle("https")`、`electron.net.fetch`），命中返回 204 |
@@ -89,12 +101,12 @@ typoraGO/src/
 ├── main.go        入口：命令行参数、提权、单实例锁、控制台菜单与 --status/--activate/--rollback
 ├── core.go        控制台与图形界面共用：resolveActivation（机器码/邮箱解析）、inspect（状态检查）
 ├── gui.go         图形界面（业务层）：布局、消息路由、动作、教程窗口
-├── ui/            原生 Win32 控件封装：窗口 / DPI / 自绘按钮 / 调色板 / 消息 / 文件夹选择框
+├── ui/            原生 Win32 控件封装：窗口 / DPI / 自绘按钮 / 复选框 / 调色板 / 消息 / 文件夹选择框
 ├── console/       控制台界面（--cli 用）
 ├── system/        Windows 系统层：注册表、进程、提权、用户 hive 重定向、系统自检
 ├── asar/          asar 归档解析与解包（只读）
-├── fuses/         Electron 保险丝读写
-└── patcher/       补丁核心：实体 / 机器码 / 注入模板 / 激活 / 回滚 / 配置缓存
+├── fuses/         Electron 保险丝读写（关闭/恢复 OnlyLoadAppFromAsar）
+└── patcher/       补丁核心：实体 / 机器码 / 注入模板 / 补丁 / 回滚
 ```
 
 依赖方向单向：`main → ui / console / patcher / system`，`patcher → asar / fuses / system`，无循环依赖、无第三方包（全部 syscall 直调）。
@@ -103,10 +115,11 @@ typoraGO/src/
 
 ### 2.2 激活与回滚核心
 
-- **机器码**：缓存里的能用就用；没有或解析失败则 `AutoMachineCode` —— `fingerprint` 优先取注册表 `MFp`，取不到用占位符 `auto`（运行时由注入代码覆盖为本机真实值），`deviceId` 用随机 16 位十六进制，`version` 取 Typora 版本号。
-- **邮箱**：缓存优先，否则 `AutoEmail()`（`<用户名>@local.device`）。
-- 两者都在 `core.go` 的 `resolveActivation` 里解析并写回 `%USERPROFILE%\.typoratool.json`，GUI 与 CLI 共用。
-- **状态检查**：`core.go` 的 `inspect` 返回 `statusInfo`（校验结果、状态描述、版本号、各备份/解包目录是否存在、保险丝状态、是否已注入、注册表 `SLicense`/`IDate`），`--status` 与 GUI「刷新状态」共用。
+- **机器码**：命令行/控制台菜单显式传入 `--machine` 时解析该值；否则 `AutoMachineCode` —— `fingerprint` 优先取注册表 `MFp`，取不到用占位符 `auto`（运行时由注入代码覆盖为本机真实值），`deviceId` 用随机 16 位十六进制，`version` 取 Typora 版本号。
+- **邮箱**：显式传入优先，否则 `AutoEmail()`（`<用户名>@local.device`）。
+- 两者都在 `core.go` 的 `resolveActivation` 里解析，GUI 与 CLI 共用；**不落盘**，仅本次进程内存有效，也不读写 `%USERPROFILE%\.typoratool.json`。
+- **备份开关**：GUI 复选框「保留回滚备份」（默认不勾）与 CLI `--keep-backup` 对应；不勾时仅在 `%TEMP%\typoratool-backup-*` 临时备份 `Typora.exe`，成功后清理；勾上时在安装目录保留 `Typora.exe.bak` / `app.asar.bak`。
+- **状态检查**：`core.go` 的 `inspect` 返回 `statusInfo`（校验结果、状态描述、版本号、`app.asar`/`app.asar.bak`/`app.asar.orig`/`app` 目录/exe 备份是否存在、保险丝状态、是否已注入、注册表 `SLicense`/`IDate`），`--status` 与 GUI「刷新状态」共用。
 
 ### 2.3 提权与用户注册表重定向
 
@@ -119,6 +132,7 @@ typoraGO/src/
 - 布局：640×600（96 DPI 基准），Per-Monitor V2 DPI 感知（清单 + 运行时 `SetProcessDpiAwarenessContext` 双保险）；
 - 所有按钮走 owner-draw 自绘（`ui.StyleOwnerButton`）：强调按钮（一键激活）主色实心 `#2563EB`、次要按钮白底描边 `#CBD5E1`，含按下 / 禁用态配色，圆角 8px；
 - 窗口、标签、分组框统一浅色背景 `#F3F4F6`，日志区与教程正文白底 `#FFFFFF`（`WM_CTLCOLORSTATIC` / `WM_CTLCOLOREDIT` / `WM_CTLCOLORBTN`），底部提示文字为次要灰色；
+- 操作按钮下方为复选框「保留回滚备份（生成 Typora.exe.bak / app.asar.bak）」，默认不勾；动作执行期间该复选框与按钮、路径框一起禁用，结束后恢复；
 - 单实例锁（命名互斥体 `Local\TyporaTool.SingleInstance`）：重复双击只把已有窗口唤到前台；
 - 窗口类按基类名只注册一次并复用，所有窗口共用一个 WndProc 回调按 HWND 分派到对应 `App`；窗口销毁时清理实例映射与字体句柄。执行动作或刷新状态期间统一禁用操作控件，状态刷新完成后恢复；
 - 教程窗口在独立线程创建（窗口与其消息循环必须同一 OS 线程），关闭时结束对应消息循环。

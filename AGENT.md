@@ -59,7 +59,8 @@
 | 已核对 Typora 版本 | 1.13.7 / 1.14.6 / 1.14.10 / 1.14.17 / 1.14.18（状态与证据等级见 [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md)） |
 | 指纹缓存 | `HKCU\Software\Typora\MFp` |
 | 日志位置 | `%APPDATA%\Typora\typora.log` |
-| 配置缓存 | `%USERPROFILE%\.typoratool.json` |
+| 补丁后布局 | 默认无 `.bak`：`resources\app\launch.dist.orig.js` + `resources\app\app.asar.orig`；勾选保留备份：`app.asar.bak` + `Typora.exe.bak` |
+| 配置/调试缓存 | 无（不读写 `%USERPROFILE%\.typoratool.json`，不写 `%TEMP%\typoratool-debug.log`） |
 | 测试文件 | `*_test.go` 被 `.gitignore` 忽略（`typoraGO/**/*_test.go`），不进仓库 |
 | 上游对照 | `HTryone/-typora-patcher`（仅作观察源，不直接兼容其结构） |
 | 仓库约束 | 代码库不放编译产物；无绿色版、无脚本版 |

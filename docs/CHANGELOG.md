@@ -6,6 +6,19 @@
 
 ---
 
+## [Unreleased]
+
+### 变更
+- **完全绿色化**：移除 `%USERPROFILE%\.typoratool.json` 配置缓存读写与 `TYPORATOOL_DEBUG` 调试日志；安装目录/机器码/邮箱仅本次运行内存有效，旧缓存与旧调试日志不自动处理，也不提供清理按钮。
+- **移除 `resources\app.bak\` 整目录副本**：fs 重定向改为窄 Hook，仅把 `resources\app\launch.dist.js` 的读取重定向到同目录 `launch.dist.orig.js`；不再复制整个 app 目录。
+- **备份改为可选**：GUI 增加复选框「保留回滚备份」（默认不勾，CLI 对应 `--keep-backup`）。默认模式补丁期间只在 `%TEMP%\typoratool-backup-*` 临时备份 `Typora.exe`（`app.asar` 直接改名保留原字节）并在成功后清理，原 `app.asar` 移入 `resources\app\app.asar.orig`（Electron 只有原 `app.asar` 缺席时才加载解包目录）；勾选时在安装目录保留 `Typora.exe.bak` / `app.asar.bak`。回滚在无 `.bak` 模式下通过反向恢复 `OnlyLoadAppFromAsar`、移回 `app.asar.orig` 完成。
+- `--status` 与 `releasecheck` 同步新布局；文档同步备份、缓存与状态字段说明。
+
+### 验证
+- `go build ./src` 通过；隔离 1.14.15 副本实测默认模式与 `--keep-backup` 模式打补丁/回滚，`Typora.exe` 与 `app.asar` 哈希均还原，临时备份目录清理干净；默认模式启动 Typora 日志出现 `[L] pass`，无 `Integrity check failed`，4 个进程稳定存活。
+
+---
+
 ## [1.0.8] - 2026-12-30
 
 ### 说明

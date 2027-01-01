@@ -53,6 +53,7 @@ const (
 	emSetSel    = 0x00B1
 	emReplSel   = 0x00C2
 	wmDrawItem  = 0x002B
+	bmGetCheck  = 0x00F0
 
 	wmCtlColorEdit   = 0x0133
 	wmCtlColorBtn    = 0x0135
@@ -569,6 +570,16 @@ func (a *App) SetText(id uintptr, text string) {
 	}
 }
 
+// Checked 读取复选框状态（BS_AUTOCHECKBOX）。
+func (a *App) Checked(id uintptr) bool {
+	h := a.Get(id)
+	if h == 0 {
+		return false
+	}
+	r, _, _ := pSendMessageW.Call(uintptr(h), bmGetCheck, 0, 0)
+	return r == 1
+}
+
 // Text 读取控件文本（用 GetWindowTextW，不向自身发消息 —— SendMessage 到自己的
 // 窗口会触发 Go 回调重入，实测会卡死 UI 线程）。
 func (a *App) Text(id uintptr) string {
@@ -749,6 +760,9 @@ func (a *App) Run() {
 const (
 	// 按钮（BUTTON + BS_OWNERDRAW）：统一走本包自绘
 	StyleOwnerButton = 0x000B
+
+	// 复选框（BUTTON + BS_AUTOCHECKBOX）
+	StyleCheckBox = 0x0003
 
 	// 分组框（BUTTON + BS_GROUPBOX）
 	StyleGroupBox = 0x0007 | wsGroup

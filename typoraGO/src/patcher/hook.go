@@ -153,8 +153,8 @@ electron.app.on("browser-window-created", (_event, win) => {
         if (__DEBUG__) win.webContents.openDevTools({ mode: "detach" });
     });
 });
-const fsPathFrom = /resources[\\/]app[\\/]/i;
-const fsPathTo = "resources\\app.bak\\";
+const fsPathFrom = /resources[\\/]app[\\/]launch\.dist\.js$/i;
+const fsPathTo = "resources\\app\\launch.dist.orig.js";
 const fsHook = {};
 [
     "readFileSync","readFile","statSync","stat","Stats","StatsFs","open","openSync"

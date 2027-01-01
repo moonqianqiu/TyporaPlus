@@ -1,14 +1,14 @@
 // Package patcher 是补丁核心：激活实体、注入模板、打补丁与回滚。
 //
-// 产物布局（打补丁/回滚都围绕这四处备份与还原）：
+// 补丁后的公共布局：
 //
-//	<安装目录>\Typora.exe.bak            原始 exe（改保险丝前备份）
-//	<安装目录>\resources\app.asar.bak    原始归档（改名为 .bak）
-//	<安装目录>\resources\app\            解包后的目录（真正被 Electron 加载）
-//	<安装目录>\resources\app.bak\        原始 app 目录副本（fs hook 的重定向目标）
+//	<安装目录>\resources\app\launch.dist.js       注入后的入口（窄重定向 Hook）
+//	<安装目录>\resources\app\launch.dist.orig.js  未修改的入口（完整性校验读取它）
 //
-// 关键点：app.bak 必须保留，注入代码会把 resources\app\ 的读取重定向到这里；
-// 删了它 Typora 启动即卡死。
+// 原 app.asar 必须离开原位置，否则 Electron 会优先加载归档而不是解包目录：
+//
+//	不保留备份（默认）：<安装目录>\resources\app\app.asar.orig，exe 用临时备份（成功后清理）
+//	保留回滚备份：      <安装目录>\resources\app.asar.bak + Typora.exe.bak
 package patcher
 
 import (
@@ -92,9 +92,11 @@ type Paths struct {
 	Resources  string
 	Asar       string
 	AsarBak    string
+	AsarOrig   string
 	AppDir     string
-	AppBakDir  string
+	AppBakDir  string // 旧版本遗留目录，仅用于回滚清理
 	LaunchDist string
+	LaunchOrig string
 }
 
 // ResolveRoot 把用户给的路径规范化成「含 Typora.exe 的安装根目录」。
@@ -133,9 +135,11 @@ func NewPaths(root string) Paths {
 		Resources:  res,
 		Asar:       filepath.Join(res, "app.asar"),
 		AsarBak:    filepath.Join(res, "app.asar.bak"),
+		AsarOrig:   filepath.Join(res, "app", "app.asar.orig"),
 		AppDir:     filepath.Join(res, "app"),
 		AppBakDir:  filepath.Join(res, "app.bak"),
 		LaunchDist: filepath.Join(res, "app", "launch.dist.js"),
+		LaunchOrig: filepath.Join(res, "app", "launch.dist.orig.js"),
 	}
 }
 
@@ -244,7 +248,6 @@ func packageVersion(b []byte) string {
 // ReadTyporaVersion 读 Typora 版本号：优先解包目录，其次直接从 asar 里取 package.json。
 func ReadTyporaVersion(p Paths) string {
 	for _, f := range []string{
-		filepath.Join(p.AppBakDir, "package.json"),
 		filepath.Join(p.AppDir, "package.json"),
 		filepath.Join(p.Resources, "package.json"),
 	} {
@@ -303,16 +306,13 @@ func CopyFile(src, dst string) error {
 	return copyFileContents(src, dst)
 }
 
-// DetectTypora 找 Typora 安装目录：缓存 → 注册表 → 常见路径。
-// saveCache 由调用方注入（命中注册表或常见路径时回调保存，nil 表示不保存）。
-func DetectTypora(cachedPath string, saveCache func(string)) string {
-	if cachedPath != "" && Exists(filepath.Join(cachedPath, "Typora.exe")) {
-		return cachedPath
+// DetectTypora 找 Typora 安装目录：优先使用本次指定的目录（preferred），
+// 否则依次查注册表 App Paths 与常见路径；不写任何持久化缓存。
+func DetectTypora(preferred string) string {
+	if preferred != "" && Exists(filepath.Join(preferred, "Typora.exe")) {
+		return preferred
 	}
 	if p := readAppPath(); p != "" {
-		if saveCache != nil {
-			saveCache(p)
-		}
 		return p
 	}
 	for _, c := range []string{
@@ -321,9 +321,6 @@ func DetectTypora(cachedPath string, saveCache func(string)) string {
 		filepath.Join(os.Getenv("LOCALAPPDATA"), "Programs", "Typora"),
 	} {
 		if Exists(filepath.Join(c, "Typora.exe")) {
-			if saveCache != nil {
-				saveCache(c)
-			}
 			return c
 		}
 	}

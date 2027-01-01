@@ -473,26 +473,22 @@ func main() {
 
 		mi := patcher.MachineInfo{L: "testdevice000001", I: "fp-auto-test", V: version}
 		var applyLogs []string
-		applyErr := patcher.ApplyPatch(fp, mi, "tester@local.device", func(s string) { applyLogs = append(applyLogs, s) })
+		applyErr := patcher.ApplyPatch(fp, mi, "tester@local.device", false, func(s string) { applyLogs = append(applyLogs, s) })
 		if applyErr != nil {
 			rep.add("ApplyPatch", false, applyErr.Error())
 		} else {
-			rep.add("ApplyPatch", true, strings.Join(applyLogs, " → "))
+			rep.add("ApplyPatch（默认不保留 .bak）", true, strings.Join(applyLogs, " → "))
 			rep.add("激活后状态=已打补丁", fp.State() == patcher.StatePatched, fmt.Sprintf("state=%d %s", fp.State(), fp.Describe()))
-			rep.add("app.asar 已改名为 app.asar.bak", !patcher.Exists(fp.Asar) && patcher.Exists(fp.AsarBak), "")
-			if b, err := sha256File(fp.AsarBak); err == nil {
-				rep.add("app.asar.bak 与原件一致", b == asarSHA, b)
+			rep.add("app.asar 已移入 app\\app.asar.orig，且无 .bak", !patcher.Exists(fp.Asar) && patcher.Exists(fp.AsarOrig) && !patcher.Exists(fp.AsarBak) && !patcher.Exists(fp.ExeBak), "")
+			if b, err := sha256File(fp.AsarOrig); err == nil {
+				rep.add("app.asar.orig 与原件一致", b == asarSHA, b)
 			}
-			appReady := patcher.IsDir(fp.AppDir) && patcher.Exists(filepath.Join(fp.AppDir, "launch.dist.js")) && patcher.Exists(filepath.Join(fp.AppDir, "package.json"))
-			rep.add("resources/app 已解包", appReady, "")
-			bakReady := patcher.IsDir(fp.AppBakDir) && patcher.Exists(filepath.Join(fp.AppBakDir, "launch.dist.js"))
-			rep.add("resources/app.bak 已备份", bakReady, "")
-			if b, err := sha256File(filepath.Join(fp.AppBakDir, "launch.dist.js")); err == nil {
-				rep.add("app.bak/launch.dist.js 与原件一致", b == launchSHA, "")
+			appReady := patcher.IsDir(fp.AppDir) && patcher.Exists(fp.LaunchDist) && patcher.Exists(fp.LaunchOrig) && patcher.Exists(filepath.Join(fp.AppDir, "package.json"))
+			rep.add("resources/app 已解包并保存 launch.dist.orig.js", appReady, "")
+			if b, err := sha256File(fp.LaunchOrig); err == nil {
+				rep.add("launch.dist.orig.js 与原件一致", b == launchSHA, "")
 			}
-			if b, err := sha256File(fp.ExeBak); err == nil {
-				rep.add("Typora.exe.bak 与原件一致", b == exeSHA, "")
-			}
+			rep.add("未生成旧 app.bak 目录", !patcher.IsDir(fp.AppBakDir), "")
 			if b, err := sha256File(fp.Exe); err == nil {
 				rep.add("Typora.exe 已被修改（fuse 翻转）", b != exeSHA, "")
 			}
@@ -528,7 +524,7 @@ func main() {
 			if b, err := sha256File(fp.Asar); err == nil {
 				rep.add("回滚后 app.asar 哈希还原", b == asarSHA, "")
 			}
-			leftover := patcher.Exists(fp.AppDir) || patcher.Exists(fp.AppBakDir) || patcher.Exists(fp.ExeBak) || patcher.Exists(fp.AsarBak)
+			leftover := patcher.Exists(fp.AppDir) || patcher.Exists(fp.AppBakDir) || patcher.Exists(fp.ExeBak) || patcher.Exists(fp.AsarBak) || patcher.Exists(fp.AsarOrig)
 			rep.add("回滚后无残留目录/备份", !leftover, "")
 		}
 	}

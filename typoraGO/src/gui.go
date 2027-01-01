@@ -12,20 +12,19 @@ package main
 //	└────────────────────────────────────────┘
 //	状态: 官方原版（未打补丁） · Typora 1.14.10
 //	[ 一键激活 ]  [ 回滚还原 ]  [ 刷新状态 ]  [ 使用教程 ]
+//	☐ 保留回滚备份（生成 Typora.exe.bak / app.asar.bak）
 //	┌──────────── 运行日志（只读）────────────┐
 //	│ · 自动检测到 Typora…                    │
 //	└────────────────────────────────────────┘
-//	机器码与邮箱自动处理，无需填写；详情点「使用教程」
+//	机器码与邮箱自动处理；默认不保留备份，勾选才生成 .bak
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
 	"syscall"
-	"time"
 
 	"typoratool/src/patcher"
 	"typoratool/src/system"
@@ -43,6 +42,7 @@ const (
 	idcLog        = 1006
 	idcTutorial   = 1007
 	idcBrowse     = 1008
+	idcKeepBackup = 1009
 	idcHint       = 1091
 )
 
@@ -61,7 +61,7 @@ const (
 )
 
 var actionControlIDs = []uintptr{
-	idcActivate, idcRollback, idcStatus, idcPathCombo, idcTutorial, idcBrowse,
+	idcActivate, idcRollback, idcStatus, idcPathCombo, idcTutorial, idcBrowse, idcKeepBackup,
 }
 
 var (
@@ -90,29 +90,12 @@ func RunGUI() error {
 	return nil
 }
 
-// dbg 排错日志：只有设了 TYPORATOOL_DEBUG=1 才写 %TEMP%\typoratool-debug.log。
-func dbg(step string) {
-	if os.Getenv("TYPORATOOL_DEBUG") != "1" {
-		return
-	}
-	p := filepath.Join(os.Getenv("TEMP"), "typoratool-debug.log")
-	f, err := os.OpenFile(p, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
-	if err != nil {
-		return
-	}
-	defer f.Close()
-	fmt.Fprintf(f, "%s %s\n", time.Now().Format("15:04:05.000"), step)
-}
-
 func setupGUI() error {
-	dbg("setupGUI: begin")
 	app, err := ui.NewApp("TyporaToolMainWnd", "Typora 激活工具  ·  Go 版", 640, 600, guiHandler)
 	if err != nil {
-		dbg("setupGUI: NewApp failed " + err.Error())
 		return err
 	}
 	guiApp = app
-	dbg("setupGUI: window created")
 
 	// 所有坐标都是 96 DPI 基准，ui.S() 按实际 DPI 换算，避免高缩放屏上糊/错位
 	ctl := func(class string, style uintptr, x, y, w, h int32, id uintptr) {
@@ -142,36 +125,32 @@ func setupGUI() error {
 	ctl("BUTTON", ui.StyleOwnerButton, 472, 114, 140, 42, idcTutorial)
 	app.SetText(idcTutorial, "使用教程")
 
+	// ── 备份选项（默认不勾：临时备份，成功后清理）────────────
+	ctl("BUTTON", ui.StyleCheckBox, 30, 162, 560, 24, idcKeepBackup)
+	app.SetText(idcKeepBackup, "保留回滚备份（生成 Typora.exe.bak / app.asar.bak）")
+
 	// ── 日志区 ──────────────────────────────────────────────
-	ctl("BUTTON", ui.StyleGroupBox, 14, 168, 612, 376, 1088)
+	ctl("BUTTON", ui.StyleGroupBox, 14, 194, 612, 350, 1088)
 	app.SetText(1088, " 运行日志 ")
-	ctl("EDIT", ui.StyleLogEdit, 28, 194, 584, 336, idcLog)
+	ctl("EDIT", ui.StyleLogEdit, 28, 220, 584, 300, idcLog)
 	app.SetPanel(idcLog)
 
 	// ── 底部提示 ────────────────────────────────────────────
 	ctl("STATIC", ui.StyleLabel, 30, 556, 590, 22, idcHint)
-	app.SetText(idcHint, "机器码与邮箱自动处理，无需填写；详情点「使用教程」")
+	app.SetText(idcHint, "机器码与邮箱自动处理；默认临时备份成功后清理，勾选才保留 .bak")
 	app.SetMutedText(idcHint)
-	dbg("setupGUI: controls created")
 
 	app.Show()
-	dbg("setupGUI: shown")
 
-	// 预填路径 + 初始日志
-	c := patcher.LoadCache()
-	dbg("setupGUI: cache loaded")
-	if d := patcher.DetectTypora(c.Path, nil); d != "" {
+	// 预填路径 + 初始日志（不读写任何配置/缓存文件）
+	if d := patcher.DetectTypora(""); d != "" {
 		app.SetText(idcPathCombo, d)
-	} else if c.Path != "" {
-		app.SetText(idcPathCombo, c.Path)
 	}
-	dbg("setupGUI: path filled")
 	refreshStateLabel()
-	dbg("setupGUI: state label done")
 	app.AppendText(idcLog, "欢迎使用 Typora 激活工具（Go 版）")
 	app.AppendText(idcLog, "点「一键激活」即可，机器码与邮箱自动处理。")
+	app.AppendText(idcLog, "默认不保留 .bak 备份；需要留档可勾选「保留回滚备份」。")
 	app.AppendText(idcLog, "")
-	dbg("setupGUI: done")
 	return nil
 }
 
@@ -201,10 +180,6 @@ func guiHandler(hwnd syscall.Handle, msg uint32, wParam, lParam uintptr) bool {
 			// 系统文件夹选择框（用户自己挑 Typora 安装目录）
 			if dir, ok := ui.PickFolder(guiApp.Hwnd, "选择 Typora 安装目录（要含 Typora.exe）"); ok {
 				guiApp.SetText(idcPathCombo, dir)
-				// 选一次就记住（下次启动自动带出来）
-				c := patcher.LoadCache()
-				c.Path = dir
-				_ = patcher.SaveCache(c)
 				refreshStateLabel()
 				guiApp.AppendText(idcLog, "已选择目录："+dir)
 			}
@@ -265,7 +240,9 @@ func startAction(activate bool) {
 		return
 	}
 	setBusy(true)
+	keepBackup := false
 	if activate {
+		keepBackup = guiApp.Checked(idcKeepBackup)
 		guiApp.AppendText(idcLog, "── 开始激活 ──")
 	} else {
 		guiApp.AppendText(idcLog, "── 开始回滚 ──")
@@ -277,7 +254,7 @@ func startAction(activate bool) {
 				postFailed(fmt.Sprintf("内部错误: %v", r))
 			}
 		}()
-		runAction(activate)
+		runAction(activate, keepBackup)
 	}()
 }
 
@@ -326,8 +303,7 @@ func onStatusClicked() {
 func currentPaths() (patcher.Paths, error) {
 	dir := strings.Trim(strings.TrimSpace(guiApp.Text(idcPathCombo)), `"`)
 	if dir == "" {
-		c := patcher.LoadCache()
-		if d := patcher.DetectTypora(c.Path, nil); d != "" {
+		if d := patcher.DetectTypora(""); d != "" {
 			dir = d
 			guiApp.SetText(idcPathCombo, dir)
 		}
@@ -342,15 +318,12 @@ func currentPaths() (patcher.Paths, error) {
 	return p, nil
 }
 
-func runAction(activate bool) {
+func runAction(activate bool, keepBackup bool) {
 	p, err := currentPaths()
 	if err != nil {
 		postFailed(err.Error())
 		return
 	}
-	c := patcher.LoadCache()
-	c.Path = p.Root
-	_ = patcher.SaveCache(c)
 
 	st := p.State()
 	if activate {
@@ -366,20 +339,30 @@ func runAction(activate bool) {
 			postFailed(err.Error())
 			return
 		}
-		// 全自动：机器码/邮箱（缓存优先，缺了自动生成）—— 与 --activate 共用 resolveActivation
-		mi, email, err := resolveActivation(p, &c)
+		// 全自动：机器码/邮箱仅本次生成或使用，不落盘——与 --activate 共用 resolveActivation
+		mi, email, err := resolveActivation(p, "", "")
 		if err != nil {
 			postFailed(err.Error())
 			return
 		}
 		postProgress(fmt.Sprintf("目标: %s", p.Root))
-		err = patcher.ApplyPatch(p, mi, email, func(s string) { postProgress(s) })
+		if keepBackup {
+			postProgress("备份策略: 保留 Typora.exe.bak / app.asar.bak")
+		} else {
+			postProgress("备份策略: 临时备份，补丁成功后自动清理")
+		}
+		err = patcher.ApplyPatch(p, mi, email, keepBackup, func(s string) { postProgress(s) })
 		if err != nil {
 			postFailed("激活失败: " + err.Error())
 			return
 		}
 		if ver := patcher.ReadTyporaVersion(p); ver != "" {
 			postProgress("版本: Typora " + ver)
+		}
+		if keepBackup {
+			postProgress("已保留回滚备份：Typora.exe.bak / app.asar.bak")
+		} else {
+			postProgress("临时备份已清理，安装目录无 .bak 文件")
 		}
 		postDone("激活完成！Typora 已可用（自动更新已被拦截，升级请先回滚）")
 		launchTypora(p)
@@ -497,9 +480,20 @@ const tutorialText = `【一键激活 · 三步走】
     D:\Apps\Typora\resources\app   ⚠️ 更深 → 也会自动纠正（往上找三层）
 
   一般不用你管：工具会先读注册表自己找到（官方安装包装的，装哪个盘都能找到）。
-  绿色版 / 免安装版 / 装在非常规目录时，点「浏览…」选一次就记住了，下次自动带出来。
+  绿色版 / 免安装版 / 装在非常规目录时，点「浏览…」选择本次使用的目录（不写配置或缓存）。
 
-  自动检测顺序：上次记住的路径 → 注册表 App Paths（HKLM 再 HKCU）→ 常见安装位置。
+  自动检测顺序：注册表 App Paths（HKLM 再 HKCU）→ 常见安装位置；手选目录仅在本次运行内有效。
+
+──────────────────────────────────────────────
+
+【备份与回滚】
+
+  · 默认不勾「保留回滚备份」：
+    补丁期间在系统临时目录创建临时备份，补丁成功后自动清理；安装目录不产生 .bak 文件。
+    回滚依靠恢复 OnlyLoadAppFromAsar 保险丝并还原 app\app.asar.orig 完成。
+  · 勾选「保留回滚备份」：
+    在安装目录保留 Typora.exe.bak / app.asar.bak，适合想手动留一份原文件的场景。
+  · 无论是否保留 .bak，点「回滚还原」都会恢复官方原版文件并清理临时文件。
 
 ──────────────────────────────────────────────
 
@@ -522,7 +516,7 @@ const tutorialText = `【一键激活 · 三步走】
   A: 未签名 exe 的常见误报，把本工具加入白名单即可。
 
   Q: 想恢复原版？
-  A: 点「回滚还原」，所有备份文件会自动还原，不留残留。
+  A: 点「回滚还原」，所有改动与备份文件都会自动还原并清理干净。
 
 ──────────────────────────────────────────────
 

@@ -41,7 +41,8 @@
 | 第一天正常，第二天弹「试用期剩余 X 天」；安装目录里 `resources\app.asar` **又出现了** | Typora 静默自动更新，把打补丁的 exe 与 app 整个换回官方版 | 用带更新拦截的版本重新「一键激活」；升级请先回滚 → 装新版 → 再激活 |
 | 运行中（约 8 分 50 秒）弹「试用 0 天」，重启又正常 | `2nd` 二次校验抽到「无条件吊销」分支 | 用拦截了该定时器的版本重新激活 |
 | 换一台电脑就未激活（本机怎么试都正常） | 构建机指纹与目标机不同，且指纹没赶上校验（旧版） | 用带预热逻辑的版本（v1.0.6+）重新激活；按 §四 模拟换机自测 |
-| Typora 启动直接卡死（转圈不动） | `resources\app.bak\` 被删了（fs hook 读的就是它） | 回滚后重新激活，别删 `app.bak\` |
+| Typora 启动立即退出 / 日志出现 `ERROR Integrity check failed` | 窄 fs 重定向缺失，或 `resources\app\launch.dist.orig.js` 被删/改 | 回滚后重新激活，不要删除 `app\launch.dist.orig.js` 与 `app\app.asar.orig` |
+| Typora 启动后读到的是原版行为（补丁没生效） | `resources\app.asar` 仍在原位置，Electron 优先加载了原归档 | 回滚后重新激活；确认 `resources\app.asar` 不存在（默认模式在 `app\app.asar.orig`，保留备份模式在 `app.asar.bak`） |
 | `typoratool.exe` 被杀软删了/报毒 | 未签名的自制程序常被误报 | 加白名单 |
 | 激活报「打开注册表键失败…错误码 2」 | v1.0.6 及更早 Go 版只打开注册表键、不创建 | 用 v1.0.7+（`RegWriteString` 缺键自动创建） |
 | UAC 提权后 Typora 仍显示未激活（用内置 Administrator 确认提权） | 提权后 HKCU 指向 Administrator，授权写给了错误用户 | 用 v1.0.7+（原用户 SID/配置目录重定向回原用户 Hive） |
@@ -78,7 +79,7 @@ Typora.exe --user-data-dir=D:\tmp\fresh-profile
 
 激活后按顺序确认：
 
-1. **落盘**：`resources/` 下出现 `app/`、`app.bak/`，原 `app.asar` 变成 `app.asar.bak`；`Typora.exe.bak` 存在。
+1. **落盘（默认不保留 `.bak`）**：`resources/` 下出现 `app/`（含 `launch.dist.js`、`launch.dist.orig.js`、`app.asar.orig`），原 `resources/app.asar` 不在原位，且没有 `app.bak/`、`Typora.exe.bak`、`app.asar.bak`。若勾选「保留回滚备份」，则改为 `resources/app.asar.bak` 与 `Typora.exe.bak` 存在，`resources/app/` 内没有 `app.asar.orig`。
 2. **注册表**：`reg query HKCU\Software\Typora` 应有
 
    | 值 | 期望 |
@@ -91,6 +92,6 @@ Typora.exe --user-data-dir=D:\tmp\fresh-profile
    `[WindowsLicenseLocalStore] SLicense : RHJlYW1OeWE=#0#1/1/2059`（而非空值）、`renew`、`[L] pass`。
 4. **静默期**：启动后静置 **12 分钟**（覆盖约 530 秒的 `2nd` 窗口），日志不应新增 `onUnfillLicense` / `2nd`，也不弹「试用 0 天」。
 5. **重启**：再启动一次，重复第 3 步。
-6. **回滚**：点「回滚还原」→ `app.asar` 恢复、`app/` 消失、注册表项被清、Typora 回官方原版。
+6. **回滚**：点「回滚还原」→ `app.asar` 恢复（默认模式从 `app\app.asar.orig` 移回，保留备份模式从 `app.asar.bak` 移回）、`app/` 消失、默认模式保险丝恢复为 `'1'`、注册表项被清、Typora 回官方原版。
 
 > 1.14.18 的实机记录只覆盖单次启动 `[L] pass`（见 [CHANGELOG.md](CHANGELOG.md) `1.0.8` 节）；上述完整清单在 1.14.18 上的复核情况未单独记录。

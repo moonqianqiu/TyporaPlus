@@ -222,21 +222,21 @@ patcher.TestMode = true
 fixtureDir := filepath.Join(os.TempDir(), "manual-check", "fixture")
 p := patcher.NewPaths(fixtureDir)
 mi := patcher.MachineInfo{L: "testdevice000001", I: "fp-auto-test", V: "1.14.18"} // V 填 package.json 里的版本
-err := patcher.ApplyPatch(p, mi, "tester@local.device", func(s string) { log.Println(s) })
-// 断言：状态/解包目录/备份/exe 改动/fuse='0'/launch.dist.js 注入标记、实体 JSON、前缀与尾部
+err := patcher.ApplyPatch(p, mi, "tester@local.device", false, func(s string) { log.Println(s) })
+// 断言：状态/解包目录/默认不保留 .bak 的布局（app\app.asar.orig、launch.dist.orig.js）/exe 改动/fuse='0'/launch.dist.js 注入标记、实体 JSON、前缀与尾部
 err = patcher.RollbackPatch(p, func(s string) { log.Println(s) })
 // 断言：状态回到官方原版；exe、app.asar 的 SHA256 与原件一致；无残留
 ```
 
-激活后应满足的断言（与工具报告一一对应）：
+激活后应满足的断言（与工具报告一一对应，默认 `keepBackup=false`）：
 
 | # | 断言 |
 |---|---|
 | 1 | `ApplyPatch` 无错误；状态 = 已打补丁（`StatePatched`） |
-| 2 | `resources\app.asar` 消失、`resources\app.asar.bak` 存在且哈希 = 原件 |
-| 3 | `resources\app\` 解包出 `launch.dist.js`、`package.json` 等 |
-| 4 | `resources\app.bak\` 存在；其中 `launch.dist.js` 哈希 = 原件 |
-| 5 | `Typora.exe.bak` 存在且哈希 = 原件；当前 `Typora.exe` 哈希已变化 |
+| 2 | `resources\app.asar` 消失、`resources\app\app.asar.orig` 存在且哈希 = 原件；不生成 `app.asar.bak` / `Typora.exe.bak` |
+| 3 | `resources\app\` 解包出 `launch.dist.js`、`launch.dist.orig.js`、`package.json` 等 |
+| 4 | `resources\app\launch.dist.orig.js` 哈希 = 原件 |
+| 5 | 不生成旧 `resources\app.bak\`；当前 `Typora.exe` 哈希已变化（fuse 翻转） |
 | 6 | `OnlyLoadAppFromAsar` 读出来是 `'0'` |
 | 7 | `resources\app\launch.dist.js` 含注入标记 `Hook破解开始` |
 | 8 | 注入内容含实体 JSON 字段：`deviceId` / `fingerprint` / `email` / `version` |
@@ -244,7 +244,7 @@ err = patcher.RollbackPatch(p, func(s string) { log.Println(s) })
 | 10 | 原 loader 尾部（注入点之后直到结尾）完整保留 |
 | 11 | `RollbackPatch` 后状态 = 官方原版（`StateClean`） |
 | 12 | 回滚后 `Typora.exe`、`resources\app.asar` 的 SHA256 与原件一致 |
-| 13 | 无残留 `app\`、`app.bak\`、`Typora.exe.bak`、`app.asar.bak` |
+| 13 | 无残留 `app\`、`app.bak\`、`Typora.exe.bak`、`app.asar.bak`、`app\app.asar.orig` |
 
 ---
 
